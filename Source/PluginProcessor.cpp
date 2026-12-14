@@ -16,6 +16,9 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     pOn[tube2]      = apvts.getRawParameterValue (ParamID::tubeOn);
     pEqHigh = apvts.getRawParameterValue (ParamID::eqHigh);
     pEqBass = apvts.getRawParameterValue (ParamID::eqBass);
+    pWoodType   = apvts.getRawParameterValue (ParamID::woodType);
+    pWoodSelect = apvts.getRawParameterValue (ParamID::woodSelect);
+    pWoodDepth  = apvts.getRawParameterValue (ParamID::woodDepth);
     pWeaveInput = apvts.getRawParameterValue (ParamID::weaveInput);
     pTubeInput = apvts.getRawParameterValue (ParamID::tubeInput);
     pTubeTube  = apvts.getRawParameterValue (ParamID::tubeTube);
@@ -23,6 +26,10 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     auto eq = std::make_unique<PearLiteEQModule>();
     pearModule = eq.get();
     slots[pearLiteEQ].setModule (std::move (eq));
+
+    auto wd = std::make_unique<WoodenModule>();
+    woodenModule = wd.get();
+    slots[wooden].setModule (std::move (wd));
 
     auto wv = std::make_unique<WeaveModule>();
     weaveModule = wv.get();
@@ -79,6 +86,7 @@ void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         slots[(size_t) s].setEnabled (pOn[(size_t) s]->load() > 0.5f);
 
     pearModule->setParameters (pEqHigh->load(), pEqBass->load());
+    woodenModule->setParameters ((int) std::lround (pWoodType->load()), (int) std::lround (pWoodSelect->load()), pWoodDepth->load());
     weaveModule->setParameters (pWeaveInput->load());
     tube2Module->setParameters (pTubeInput->load(), pTubeTube->load());
 

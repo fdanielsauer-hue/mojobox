@@ -17,6 +17,10 @@ public:
     // Ja fuer Module mit Gedaechtnis (Hall-/Verzoegerungspuffer), damit keine alten
     // Reste erklingen. Nein, wo ein Reset nur eine Einblendrampe ausloesen wuerde.
     virtual bool resetOnEnable() const { return true; }
+
+    // Wie viele Samples das Modul nach dem Zuruecksetzen unhoerbar mitlaufen soll, bevor
+    // es eingeblendet wird (z. B. bis alle ersten Hallreflexionen eingetroffen sind).
+    virtual int prerollSamples (double /*sampleRate*/) const { return 0; }
 };
 
 // Platzhalter fuer noch nicht eingebaute Module: reicht unveraendert durch.

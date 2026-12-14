@@ -21,6 +21,9 @@ public:
         dryL.assign ((size_t) maxBlockSize, 0.0);
         dryR.assign ((size_t) maxBlockSize, 0.0);
         step = 1.0 / std::max (1.0, 0.030 * sampleRate);
+        rate = sampleRate;
+        starting = false;
+        prerollLeft = 0;
         gain = enabled ? 1.0 : 0.0;
         module->reset();
     }
@@ -29,6 +32,8 @@ public:
     {
         module->reset();
         gain = enabled ? 1.0 : 0.0;
+        starting = false;
+        prerollLeft = 0;
     }
 
     void setEnabled (bool shouldBeOn) { enabled = shouldBeOn; }
@@ -38,7 +43,10 @@ public:
         const double target = enabled ? 1.0 : 0.0;
 
         if (gain <= 0.0 && target <= 0.0)
+        {
+            starting = false;
             return;                                   // komplett aus
+        }
 
         if (gain >= 1.0 && target >= 1.0)
         {
@@ -46,8 +54,14 @@ public:
             return;
         }
 
-        if (gain <= 0.0 && module->resetOnEnable())
-            module->reset();                          // Einschalten: mit frischem Zustand beginnen
+        if (gain <= 0.0 && target > 0.0 && ! starting)
+        {
+            // Einschalten: mit frischem Zustand beginnen, ggf. erst unhoerbar vorlaufen
+            starting = true;
+            if (module->resetOnEnable())
+                module->reset();
+            prerollLeft = module->prerollSamples (rate);
+        }
 
         std::copy (L, L + n, dryL.data());
         std::copy (R, R + n, dryR.data());
@@ -55,17 +69,29 @@ public:
 
         for (int i = 0; i < n; ++i)
         {
+            if (prerollLeft > 0 && target > 0.0)
+            {
+                --prerollLeft;                        // Vorlauf: Ausgang bleibt trocken
+                L[i] = dryL[(size_t) i];
+                R[i] = dryR[(size_t) i];
+                continue;
+            }
+
             if (gain < target)      gain = std::min (target, gain + step);
             else if (gain > target) gain = std::max (target, gain - step);
 
             L[i] = dryL[(size_t) i] + gain * (L[i] - dryL[(size_t) i]);
             R[i] = dryR[(size_t) i] + gain * (R[i] - dryR[(size_t) i]);
         }
+
+        if (gain > 0.0)
+            starting = false;
     }
 
 private:
     std::unique_ptr<MojoModule> module = std::make_unique<PassThroughModule>();
     std::vector<double> dryL, dryR;
-    double gain = 1.0, step = 0.001;
-    bool enabled = true;
+    double gain = 1.0, step = 0.001, rate = 44100.0;
+    bool enabled = true, starting = false;
+    int prerollLeft = 0;
 };

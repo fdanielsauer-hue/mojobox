@@ -18,6 +18,10 @@ namespace ParamID
     inline constexpr const char* eqHigh = "eqHigh";
     inline constexpr const char* eqBass = "eqBass";
 
+    inline constexpr const char* woodType   = "woodType";
+    inline constexpr const char* woodSelect = "woodSelect";
+    inline constexpr const char* woodDepth  = "woodDepth";
+
     inline constexpr const char* weaveInput = "weaveInput";
 
     inline constexpr const char* tubeInput = "tubeInput";
@@ -54,6 +58,12 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLa
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::eqHigh, 1 }, "PearLiteEQ High",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::woodType, 1 }, "Wooden Typ",
+                                                        StringArray { "Box", "Chest" }, 0));
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ParamID::woodSelect, 1 }, "Wooden Select", 0, 16, 8));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::woodDepth, 1 }, "Wooden Depth",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
+
     // Weave Input: Original 0..1 (x10 intern, 0.1 = 0 dB). 0 waere Stille, daher ab 0.05 (-6 dB).
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::weaveInput, 1 }, "Weave Input",
                                                        NormalisableRange<float> (0.05f, 1.0f), 0.1f,

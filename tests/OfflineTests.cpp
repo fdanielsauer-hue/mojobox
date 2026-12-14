@@ -7,6 +7,8 @@
 #include "../Source/dsp/airwindows/Tube2.h"
 #include "../Source/dsp/airwindows/PearLiteEQ.h"
 #include "../Source/dsp/airwindows/Weave.h"
+#include "../Source/dsp/airwindows/WoodenBox.h"
+#include "../Source/dsp/airwindows/WoodenChest.h"
 #include "reference/RefPlugin.h"
 
 #include <atomic>
@@ -255,6 +257,8 @@ static void testBypassClickFree()
 // gemessen: das Airwindows-Grundrauschen (~ -160 dB) ist zufaellig und darf abweichen.
 static void setPortParams (airwindows_Tube2::Tube2& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; }
 static void setPortParams (airwindows_Weave::Weave& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; }
+static void setPortParams (airwindows_WoodenBox::WoodenBox& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; }
+static void setPortParams (airwindows_WoodenChest::WoodenChest& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; }
 static void setPortParams (airwindows_PearLiteEQ::PearLiteEQ& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; p.D = v[3]; }
 
 template <typename Port>
@@ -334,6 +338,16 @@ static void testAirwindowsPorts()
     std::vector<std::vector<float>> weaveSets = { { 0.1f, 0.5f, 1.0f }, { 0.05f, 0.5f, 1.0f }, { 0.3f, 0.5f, 1.0f },
                                                   { 1.0f, 0.5f, 1.0f }, { 0.6f, 0.0f, 0.7f }, { 0.2f, 1.0f, 0.4f } };
     compareWithReference<airwindows_Weave::Weave> ("Weave", 3, weaveSets);
+
+    // Wooden: alle 17 Raumvarianten, dazu verschiedene Reso/Depth
+    std::vector<std::vector<float>> woodSets;
+    for (int sel = 0; sel <= 16; ++sel)
+        woodSets.push_back ({ ((float) sel + 0.5f) / 16.999f, 0.5f, 0.5f });
+    woodSets.push_back ({ 0.0f, 0.0f, 1.0f });
+    woodSets.push_back ({ 1.0f, 1.0f, 1.0f });
+    woodSets.push_back ({ 0.3f, 0.8f, 0.2f });
+    compareWithReference<airwindows_WoodenBox::WoodenBox> ("WoodenBox", 3, woodSets);
+    compareWithReference<airwindows_WoodenChest::WoodenChest> ("WoodenChest", 3, woodSets);
 }
 
 // Pegel (dB) eines Sinus der Frequenz f nach dem Port, eingeschwungen.
@@ -438,6 +452,96 @@ static void testWeaveCharacter()
         }
 }
 
+// Wooden: Typ und Select waehrend der Wiedergabe wild umschalten -> keine Klicks.
+// Massstab: groesster Sample-zu-Sample-Sprung im ungestoerten Betrieb aller benutzten Einstellungen.
+static float woodenMaxJump (const std::function<void (WoodenModule&, int blockIndex)>& perBlock, double sr)
+{
+    WoodenModule m;
+    m.setParameters (0, 8, 0.7f);
+    m.prepare (sr, 256);
+    std::vector<double> L (256), R (256);
+    float prev = 0.0f, maxJump = 0.0f;
+    long long pos = 0;
+    for (int bi = 0; bi < (int) (sr * 3.0 / 256); ++bi)
+    {
+        perBlock (m, bi);
+        for (int i = 0; i < 256; ++i, ++pos)
+            L[(size_t) i] = R[(size_t) i] = 0.5 * std::sin (2.0 * juce::MathConstants<double>::pi * 80.0 * (double) pos / sr);
+        m.process (L.data(), R.data(), 256);
+        for (int i = 0; i < 256; ++i)
+        {
+            if (bi > 40)  // Einschwingen nach Start ignorieren
+                maxJump = std::max (maxJump, std::abs ((float) L[(size_t) i] - prev));
+            prev = (float) L[(size_t) i];
+        }
+    }
+    return maxJump;
+}
+
+static void testWoodenSwitching()
+{
+    for (double sr : { 44100.0, 96000.0 })
+    {
+        float baseline = 0.0f;
+        for (int t = 0; t < 2; ++t)
+            for (int sel : { 0, 3, 8, 12, 16 })
+                baseline = std::max (baseline, woodenMaxJump ([=] (WoodenModule& m, int) { m.setParameters (t, sel, 0.7f); }, sr));
+
+        const int sels[] = { 0, 3, 8, 12, 16 };
+        const float switched = woodenMaxJump ([&] (WoodenModule& m, int bi)
+        {
+            const int k = bi / 23;  // alle ~130 ms (bei 44.1 kHz) etwas anderes
+            m.setParameters (k % 2, sels[(k / 2) % 5], 0.7f);
+        }, sr);
+
+        std::printf ("  Wooden Umschalten (sr=%.0f): groesster Sprung %.4f, ohne Umschalten %.4f\n", sr, switched, baseline);
+        CHECK (switched <= baseline * 1.25f, "Wooden klickt beim Umschalten (sr=%.0f): %.4f > %.4f", sr, switched, baseline * 1.25f);
+    }
+}
+
+// Wooden ueber den Bypass ein-/ausschalten: kein groesserer Sprung als im Dauerbetrieb.
+static void testWoodenBypass()
+{
+    for (double sr : { 44100.0, 96000.0 })
+    {
+        auto maxJumpOf = [] (const std::vector<float>& v)
+        {
+            float m = 0.0f;
+            for (size_t i = (size_t) 20000; i < v.size(); ++i) m = std::max (m, std::abs (v[i] - v[i - 1]));
+            return m;
+        };
+        const char* others[] = { ParamID::transistorOn, ParamID::pearOn, ParamID::weaveOn, ParamID::tubeOn };
+
+        float baseline = 0.0f;
+        for (int sel : { 0, 8, 16 })
+            for (int t : { 0, 1 })
+            {
+                MojoBoxAudioProcessor p;
+                for (auto* id : others) setParam (p, id, 0.0f);
+                setParam (p, ParamID::woodSelect, (float) sel);
+                setParam (p, ParamID::woodType, (float) t);
+                baseline = std::max (baseline, maxJumpOf (renderSine (p, sr, 256, 3.0, 80.0, 0.5f)));
+            }
+
+        float toggled = 0.0f;
+        for (int sel : { 0, 8, 16 })
+            for (int t : { 0, 1 })
+            {
+                MojoBoxAudioProcessor p;
+                for (auto* id : others) setParam (p, id, 0.0f);
+                setParam (p, ParamID::woodSelect, (float) sel);
+                setParam (p, ParamID::woodType, (float) t);
+                toggled = std::max (toggled, maxJumpOf (renderSine (p, sr, 256, 3.0, 80.0, 0.5f, [&] (int bi)
+                {
+                    if (bi % 61 == 0)
+                        setParam (p, ParamID::woodenOn, (bi / 61) % 2 == 0 ? 0.0f : 1.0f);
+                })));
+            }
+        std::printf ("  Wooden Bypass (sr=%.0f): groesster Sprung %.4f, Dauerbetrieb %.4f\n", sr, toggled, baseline);
+        CHECK (toggled <= baseline * 1.25f, "Wooden klickt beim Ein-/Ausschalten (sr=%.0f): %.4f > %.4f", sr, toggled, baseline * 1.25f);
+    }
+}
+
 static void testLayouts()
 {
     MojoBoxAudioProcessor p;
@@ -462,6 +566,8 @@ int main()
     testAirwindowsPorts();
     testPearLiteEQResponse();
     testWeaveCharacter();
+    testWoodenSwitching();
+    testWoodenBypass();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };

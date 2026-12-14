@@ -6,6 +6,7 @@
 #include "dsp/Tube2Module.h"
 #include "dsp/PearLiteEQModule.h"
 #include "dsp/WeaveModule.h"
+#include "dsp/WoodenModule.h"
 
 #include <array>
 #include <vector>
@@ -57,12 +58,16 @@ private:
     std::array<std::atomic<float>*, numSlots> pOn {};
     std::atomic<float>* pEqHigh = nullptr;
     std::atomic<float>* pEqBass = nullptr;
+    std::atomic<float>* pWoodType = nullptr;
+    std::atomic<float>* pWoodSelect = nullptr;
+    std::atomic<float>* pWoodDepth = nullptr;
     std::atomic<float>* pWeaveInput = nullptr;
     std::atomic<float>* pTubeInput = nullptr;
     std::atomic<float>* pTubeTube  = nullptr;
 
     // Zeiger auf die Module (gehoeren den slots)
     PearLiteEQModule* pearModule = nullptr;
+    WoodenModule* woodenModule = nullptr;
     WeaveModule* weaveModule = nullptr;
     Tube2Module* tube2Module = nullptr;
 
