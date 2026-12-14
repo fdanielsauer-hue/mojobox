@@ -1,0 +1,30 @@
+name: diag
+on: push
+jobs:
+  diag:
+    if: github.ref == 'refs/heads/diag'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - shell: pwsh
+        run: |
+          cd ci/diag
+          cl 2>&1 | Select-Object -First 2
+          Get-ChildItem "$env:VCINSTALLDIR\Tools\MSVC" | ForEach-Object Name
+          Get-ChildItem "$env:VCINSTALLDIR\Tools\Llvm\x64\bin\clang-cl.exe" -ErrorAction SilentlyContinue
+          foreach ($opt in @('', '/arch:SSE2', '/d2archSSE42-', '/favor:AMD64')) {
+            Write-Host "=== cl /O2 $opt"
+            cl /nologo /c /O2 $opt t.cpp /Fot.obj 2>&1
+            dumpbin /nologo /disasm:nobytes t.obj | Select-String -Pattern 'pmovsx|pmulld|pminud|pmuludq|movdqu|pshufd' | Select-Object -First 8
+          }
+          Write-Host "=== macros"
+          echo "int x;" > m.cpp
+          cl /nologo /c /Bv m.cpp 2>&1 | Select-Object -First 15
+          cl /nologo /EP /Zc:preprocessor /d1PP m.cpp 2>&1 | Select-Object -First 3
+          Write-Host "=== clang-cl"
+          & "$env:VCINSTALLDIR\Tools\Llvm\x64\bin\clang-cl.exe" /c /O2 -march=x86-64 t.cpp /Fotc.obj 2>&1
+          dumpbin /nologo /disasm:nobytes tc.obj | Select-String -Pattern 'pmovsx|pmulld|pminud|pmuludq|pshufd' | Select-Object -First 8
+          Write-Host "=== installed toolsets"
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -format text | Select-String 'installationPath|displayName|installationVersion'
