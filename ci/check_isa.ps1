@@ -20,7 +20,9 @@ $forbidden = @(
   # SSE4.2
   'crc32','pcmpestri','pcmpestrm','pcmpistri','pcmpistrm','pcmpgtq',
   # BMI1/BMI2/ADX/MOVBE
-  'andn','bextr','blsi','blsmsk','blsr','tzcnt','bzhi','mulx','pdep','pext','rorx','sarx','shlx','shrx',
+  # (tzcnt fehlt hier absichtlich: ohne BMI1 laeuft es als 'bsf'; Clang setzt es nur ein,
+  #  wenn das Ergebnis bei beiden Befehlen gleich ist.)
+  'andn','bextr','blsi','blsmsk','blsr','bzhi','mulx','pdep','pext','rorx','sarx','shlx','shrx',
   'adcx','adox','movbe',
   # AES / CLMUL / SHA
   'aesenc','aesenclast','aesdec','aesdeclast','aesimc','aeskeygenassist','pclmulqdq',
@@ -40,13 +42,15 @@ $total = 0
 foreach ($o in $objs) {
   $total++
   $out = & dumpbin /nologo /disasm:nobytes $o.FullName 2>$null
+  $func = '?'
   foreach ($line in $out) {
+    if ($line -match '^(\S.*):$') { $func = $Matches[1]; continue }
     # Format mit /disasm:nobytes:  "  0000000000000010: mov         rax,..."
     if ($line -match '^\s+[0-9A-F]+:\s+([a-z][a-z0-9]*)') {
       $m = $Matches[1]
       $isVex = $m.StartsWith('v') -and -not ($vexOk -contains $m)
       if ($isVex -or $forbiddenSet.Contains($m)) {
-        $key = "$m  ($($o.Name))"
+        $key = "$m  ($($o.Name))  in $func"
         if (-not $bad.ContainsKey($key)) { $bad[$key] = 0 }
         $bad[$key]++
       }
