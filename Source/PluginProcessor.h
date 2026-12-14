@@ -1,15 +1,24 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "Params.h"
+#include "dsp/ModuleSlot.h"
+
+#include <array>
+#include <vector>
 
 class MojoBoxAudioProcessor final : public juce::AudioProcessor
 {
 public:
+    // Reihenfolge der Module in der Kette (fest)
+    enum Slot { transistor = 0, pearLiteEQ, wooden, weave, tube2, numSlots };
+
     MojoBoxAudioProcessor();
     ~MojoBoxAudioProcessor() override = default;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
+    void reset() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -33,9 +42,21 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     juce::AudioProcessorValueTreeState apvts;
 
 private:
+    void processChunk (float* outL, float* outR, int n);
+
+    std::array<ModuleSlot, numSlots> slots;
+
+    std::atomic<float>* pInGain  = nullptr;
+    std::atomic<float>* pOutGain = nullptr;
+    std::array<std::atomic<float>*, numSlots> pOn {};
+
+    juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> inGain { 1.0 }, outGain { 1.0 };
+
+    std::vector<double> bufL, bufR;   // interne double-Puffer, nur in prepareToPlay angelegt
+    int maxChunk = 0;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MojoBoxAudioProcessor)
 };

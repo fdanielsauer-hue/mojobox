@@ -10,7 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <functional>
 #include <random>
+#include <vector>
 
 //==============================================================================
 // Zaehlt Speicherreservierungen ueber operator new, solange "armed" gesetzt ist.
@@ -36,6 +38,15 @@ void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
 static int failures = 0;
 
 #define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("  FEHLER: " __VA_ARGS__); std::printf ("\n"); } } while (0)
+
+static void setParam (MojoBoxAudioProcessor& p, const char* id, float realValue)
+{
+    auto* param = p.apvts.getParameter (id);
+    param->setValueNotifyingHost (param->convertTo0to1 (realValue));
+}
+
+static const char* allParamIDs[] = { ParamID::inputGain, ParamID::outputGain, ParamID::transistorOn, ParamID::pearOn,
+                                     ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn };
 
 enum class Signal { silence, sine, loudSine, extremeNoise, denormals, impulse, dcOffset };
 
@@ -76,7 +87,7 @@ static void fill (juce::AudioBuffer<float>& buf, Signal s, double sr, long long&
     }
 }
 
-static void runCase (double sr, int maxBlock, bool variableBlocks, Signal sig)
+static void runCase (double sr, int maxBlock, bool variableBlocks, Signal sig, bool fuzzParams = false)
 {
     MojoBoxAudioProcessor proc;
     proc.setPlayConfigDetails (2, 2, sr, maxBlock);
@@ -97,6 +108,10 @@ static void runCase (double sr, int maxBlock, bool variableBlocks, Signal sig)
             n = 1 + (int) (rng() % (unsigned) maxBlock);
 
         buffer.setSize (2, n, false, false, true); // kein Realloc: Kapazitaet bleibt
+
+        if (fuzzParams)  // zufaellige Parameterwerte, wie wilde Automation
+            for (auto* id : allParamIDs)
+                proc.apvts.getParameter (id)->setValueNotifyingHost ((float) (rng() % 1000) / 999.0f);
         fill (buffer, sig, sr, pos, rng);
 
         allocCount = 0;
@@ -118,15 +133,17 @@ static void runCase (double sr, int maxBlock, bool variableBlocks, Signal sig)
     CHECK (finite, "NaN/Inf im Ausgang (sr=%.0f, block=%d, %s)", sr, maxBlock, signalName (sig));
     if (sig == Signal::silence)
         CHECK (peak < 1.0e-3f, "Stille erzeugt Ausgang %.6f (sr=%.0f)", peak, sr);
-    CHECK (peak < 1000.0f, "Ausgang explodiert: Spitze %.1f (sr=%.0f, %s)", peak, sr, signalName (sig));
+    if (! fuzzParams)
+        CHECK (peak < 1000.0f, "Ausgang explodiert: Spitze %.1f (sr=%.0f, %s)", peak, sr, signalName (sig));
     proc.releaseResources();
 }
 
 static void testStateRoundTrip()
 {
     MojoBoxAudioProcessor a;
+    // jeden Parameter auf einen vom Standard abweichenden Wert setzen
     for (auto* p : a.getParameters())
-        p->setValueNotifyingHost (0.37f);
+        p->setValueNotifyingHost (p->getDefaultValue() > 0.5f ? 0.0f : 0.73f);
 
     juce::MemoryBlock mb;
     a.getStateInformation (mb);
@@ -139,7 +156,94 @@ static void testStateRoundTrip()
     CHECK (pa.size() == pb.size(), "Parameteranzahl nach Laden verschieden");
     for (int i = 0; i < juce::jmin (pa.size(), pb.size()); ++i)
         CHECK (std::abs (pa[i]->getValue() - pb[i]->getValue()) < 1.0e-6f,
-               "Parameter %d nach Laden falsch", i);
+               "Parameter %d nach Laden falsch (%.3f statt %.3f)", i, pb[i]->getValue(), pa[i]->getValue());
+}
+
+// Verarbeitet 'seconds' Sekunden Sinus (Amplitude amp, Frequenz f) und liefert den Ausgang.
+static std::vector<float> renderSine (MojoBoxAudioProcessor& proc, double sr, int block, double seconds,
+                                      double f, float amp, const std::function<void (int blockIndex)>& perBlock = {})
+{
+    proc.setPlayConfigDetails (2, 2, sr, block);
+    proc.prepareToPlay (sr, block);
+    juce::AudioBuffer<float> buf (2, block);
+    juce::MidiBuffer midi;
+    std::vector<float> out;
+    const int total = (int) (sr * seconds);
+    for (int pos = 0, bi = 0; pos < total; pos += block, ++bi)
+    {
+        if (perBlock) perBlock (bi);
+        for (int i = 0; i < block; ++i)
+        {
+            const float v = amp * (float) std::sin (2.0 * juce::MathConstants<double>::pi * f * (pos + i) / sr);
+            buf.setSample (0, i, v);
+            buf.setSample (1, i, v);
+        }
+        proc.processBlock (buf, midi);
+        for (int i = 0; i < block; ++i)
+            out.push_back (buf.getSample (0, i));
+    }
+    return out;
+}
+
+static float peakOfTail (const std::vector<float>& v, size_t tail)
+{
+    float p = 0.0f;
+    for (size_t i = v.size() - tail; i < v.size(); ++i)
+        p = std::max (p, std::abs (v[i]));
+    return p;
+}
+
+static void testGain()
+{
+    {
+        MojoBoxAudioProcessor p;
+        for (auto* id : { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn })
+            setParam (p, id, 0.0f); // alle Module aus -> reine Gain-Kette
+        setParam (p, ParamID::inputGain, 6.0f);
+        setParam (p, ParamID::outputGain, 0.0f);
+        auto out = renderSine (p, 48000.0, 512, 1.0, 1000.0, 0.25f);
+        const float expected = 0.25f * juce::Decibels::decibelsToGain (6.0f);
+        CHECK (std::abs (peakOfTail (out, 4800) - expected) < 0.002f,
+               "Input-Gain +6 dB falsch: %.4f statt %.4f", peakOfTail (out, 4800), expected);
+    }
+    {
+        MojoBoxAudioProcessor p;
+        for (auto* id : { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn })
+            setParam (p, id, 0.0f);
+        setParam (p, ParamID::inputGain, 12.0f);
+        setParam (p, ParamID::outputGain, -12.0f);
+        auto out = renderSine (p, 44100.0, 256, 1.0, 1000.0, 0.25f);
+        CHECK (std::abs (peakOfTail (out, 4410) - 0.25f) < 0.002f,
+               "Input +12 / Output -12 ergibt nicht Einheitsverstaerkung: %.4f", peakOfTail (out, 4410));
+    }
+}
+
+// Schaltet alle Module waehrend der Wiedergabe staendig ein/aus und prueft auf Spruenge (Klicks).
+static void testBypassClickFree()
+{
+    for (double sr : { 44100.0, 96000.0 })
+    {
+        MojoBoxAudioProcessor p;
+        const char* ids[] = { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn };
+        auto out = renderSine (p, sr, 128, 3.0, 80.0, 0.5f, [&] (int bi)
+        {
+            if (bi % 37 == 0)
+            {
+                auto* id = ids[(bi / 37) % 5];
+                auto* prm = p.apvts.getParameter (id);
+                prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
+            }
+            if (bi % 101 == 0)
+                setParam (p, ParamID::inputGain, (bi % 202 == 0) ? 12.0f : -12.0f);
+        });
+
+        // Ein 80-Hz-Sinus mit Spitze 0.5 (max. +12 dB -> 2.0) aendert sich pro Sample hoechstens um ~2*pi*80/sr*2.0.
+        const float allowed = (float) (2.0 * juce::MathConstants<double>::pi * 80.0 / sr * 2.0 * 3.0);
+        float maxJump = 0.0f;
+        for (size_t i = 1; i < out.size(); ++i)
+            maxJump = std::max (maxJump, std::abs (out[i] - out[i - 1]));
+        CHECK (maxJump < allowed, "Klick beim Umschalten (sr=%.0f): Sprung %.4f > %.4f", sr, maxJump, allowed);
+    }
 }
 
 static void testLayouts()
@@ -161,6 +265,8 @@ int main()
     std::printf ("Mojo Box Offline-Tests\n");
     testLayouts();
     testStateRoundTrip();
+    testGain();
+    testBypassClickFree();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };
@@ -175,6 +281,8 @@ int main()
                 runCase (sr, b, false, s);
         for (auto s : sigs)
             runCase (sr, 1024, true, s);
+        for (auto s : sigs)
+            runCase (sr, 512, true, s, true);   // mit wilder Parameter-Automation
     }
 
     if (failures == 0)

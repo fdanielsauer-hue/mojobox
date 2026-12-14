@@ -50,8 +50,7 @@ juce_add_plugin(MojoBox
     VST3_CATEGORIES             Fx Distortion EQ)
 
 target_sources(MojoBox PRIVATE
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginProcessor.cpp)
 
 target_compile_definitions(MojoBox PUBLIC
     JUCE_WEB_BROWSER=0
@@ -83,8 +82,7 @@ if(MOJOBOX_BUILD_TESTS)
     juce_add_console_app(MojoBoxTests PRODUCT_NAME "MojoBoxTests")
     target_sources(MojoBoxTests PRIVATE
         tests/OfflineTests.cpp
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.cpp)
+        Source/PluginProcessor.cpp)
     target_compile_definitions(MojoBoxTests PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0

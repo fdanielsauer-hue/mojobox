@@ -1,0 +1,42 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+// Parameter-IDs. NIEMALS umbenennen: Reaper-Projekte und Automationen
+// verweisen auf diese Namen.
+namespace ParamID
+{
+    inline constexpr const char* inputGain  = "inGain";
+    inline constexpr const char* outputGain = "outGain";
+
+    inline constexpr const char* transistorOn = "trOn";
+    inline constexpr const char* pearOn       = "eqOn";
+    inline constexpr const char* woodenOn     = "woodOn";
+    inline constexpr const char* weaveOn      = "weaveOn";
+    inline constexpr const char* tubeOn       = "tubeOn";
+}
+
+inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    auto dbAttr = AudioParameterFloatAttributes()
+                      .withLabel ("dB")
+                      .withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; });
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::inputGain, 1 }, "Input",
+                                                       NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, dbAttr));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::outputGain, 1 }, "Output",
+                                                       NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, dbAttr));
+
+    auto onOff = AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool b, int) { return b ? String ("Ein") : String ("Aus"); });
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::transistorOn, 1 }, "Transistor", true, onOff));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::pearOn,       1 }, "PearLiteEQ", true, onOff));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::woodenOn,     1 }, "Wooden",     true, onOff));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::weaveOn,      1 }, "Weave",      true, onOff));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tubeOn,       1 }, "Tube2",      true, onOff));
+
+    return layout;
+}

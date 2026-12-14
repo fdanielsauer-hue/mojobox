@@ -2,17 +2,13 @@
 
 #include "PluginProcessor.h"
 
-class MojoBoxAudioProcessorEditor final : public juce::AudioProcessorEditor
+// Vorlaeufige Oberflaeche bis Etappe 5: alle Parameter als einfache Regler/Schalter.
+class MojoBoxAudioProcessorEditor final : public juce::GenericAudioProcessorEditor
 {
 public:
-    explicit MojoBoxAudioProcessorEditor (MojoBoxAudioProcessor&);
-    ~MojoBoxAudioProcessorEditor() override = default;
-
-    void paint (juce::Graphics&) override;
-    void resized() override {}
-
-private:
-    MojoBoxAudioProcessor& processor;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MojoBoxAudioProcessorEditor)
+    explicit MojoBoxAudioProcessorEditor (MojoBoxAudioProcessor& p)
+        : GenericAudioProcessorEditor (p)
+    {
+        setSize (460, 420);
+    }
 };
