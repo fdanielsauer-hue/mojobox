@@ -23,11 +23,12 @@ jobs:
           path: deps
           key: juce-${{ hashFiles('CMakeLists.txt') }}
 
-      - name: CMake konfigurieren
-        run: cmake -B build -A x64 -DFETCHCONTENT_BASE_DIR="${{ github.workspace }}/deps"
+      # clang-cl statt cl.exe: cl.exe (VS 2026) erzeugt auf x64 ungefragt SSE4.1-Befehle.
+      - name: CMake konfigurieren (clang-cl, Ninja, nur SSE2)
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DFETCHCONTENT_BASE_DIR="${{ github.workspace }}/deps"
 
       - name: Bauen (Release)
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --parallel
 
       - name: Befehlssatz pruefen (nur SSE2, Phenom-II-tauglich)
         shell: pwsh
@@ -36,6 +37,31 @@ jobs:
       - name: Offline-Tests (Stille, laute Signale, Denormals, Samplerates, Blockgroessen)
         shell: pwsh
         run: ./build/MojoBoxTests_artefacts/Release/MojoBoxTests.exe
+
+      # Intel SDE emuliert eine CPU mit nur SSE3 (Pentium 4 Prescott, wie Phenom II ohne SSE4a).
+      # Fuehrt das Plugin einen Befehl aus, den diese CPU nicht kann, meldet SDE einen Fehler.
+      - name: Intel SDE herunterladen
+        id: sde
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $page = Invoke-WebRequest -UseBasicParsing -Uri "https://www.intel.com/content/www/us/en/download/684897/intel-software-development-emulator.html" -Headers @{ "User-Agent" = "Mozilla/5.0" }
+          $m = [regex]::Match($page.Content, 'https://downloadmirror\.intel\.com/\d+/sde-external-[\d\.]+-[\d-]+-win\.tar\.xz')
+          if (-not $m.Success) { throw "SDE-Downloadlink nicht gefunden" }
+          Write-Host "Lade $($m.Value)"
+          Invoke-WebRequest -UseBasicParsing -Uri $m.Value -OutFile sde.tar.xz -Headers @{ "User-Agent" = "Mozilla/5.0" }
+          New-Item -ItemType Directory -Force sde | Out-Null
+          tar -xf sde.tar.xz -C sde --strip-components=1
+          Get-ChildItem sde | Select-Object -First 10
+
+      - name: Offline-Tests auf emulierter SSE3-CPU (Intel SDE)
+        if: steps.sde.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ./sde/sde.exe -p4p -- ./build/MojoBoxTests_artefacts/Release/MojoBoxTests.exe 2>&1 | Tee-Object sde-tests.log
+          Write-Host "Exitcode: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: pluginval herunterladen
         shell: pwsh

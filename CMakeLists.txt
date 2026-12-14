@@ -6,21 +6,24 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------------------------------------------------------------------
-# Zielprozessor: AMD Phenom II (nur SSE/SSE2/SSE3, kein SSSE3/SSE4/AVX).
-# MSVC x64 erzeugt ohne /arch-Schalter ausschliesslich SSE2-Code. Wir setzen
-# bewusst KEIN /arch und verbieten es zur Sicherheit explizit.
-# Unter GCC/Clang (nur fuer lokale Tests) ebenfalls auf Basis-x86-64 bleiben.
+# Zielprozessor: AMD Phenom II (SSE, SSE2, SSE3, SSE4a - KEIN SSSE3/SSE4.1/AVX).
+#
+# ACHTUNG: Der Microsoft-Compiler cl.exe (MSVC 19.5x / VS 2026) erzeugt auf x64
+# auch ohne /arch-Schalter SSE4.1-Befehle (z. B. pminud) - nachgewiesen im CI.
+# Deshalb wird unter Windows clang-cl mit -march=x86-64 (= reines SSE2) benutzt.
 # ---------------------------------------------------------------------------
 if(MSVC)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "Bitte clang-cl verwenden: cl.exe erzeugt SSE4.1-Code, der auf dem Phenom II abstuerzt.")
+    endif()
     # Statische Laufzeit: das Plugin braucht keine separat installierte VC++-Runtime
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     string(FIND "${CMAKE_CXX_FLAGS}" "/arch:" _archpos)
     if(NOT _archpos EQUAL -1)
         message(FATAL_ERROR "Kein /arch-Flag erlaubt (Zielprozessor hat kein AVX/SSE4)")
     endif()
-else()
-    add_compile_options(-march=x86-64 -mtune=generic)
 endif()
+add_compile_options(-march=x86-64 -mtune=generic)
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
@@ -54,7 +57,15 @@ target_compile_definitions(MojoBox PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    # Nicht benoetigte Audio-Codecs abschalten (weniger Code, keine fremden SIMD-Pfade)
+    JUCE_USE_FLAC=0
+    JUCE_USE_OGGVORBIS=0
+    JUCE_USE_OPUS=0
+    JUCE_USE_WEBP=0
+    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_LAME_AUDIO_FORMAT=0
+    JUCE_USE_WINDOWS_MEDIA_FORMAT=0)
 
 target_link_libraries(MojoBox
     PRIVATE
@@ -79,6 +90,12 @@ if(MOJOBOX_BUILD_TESTS)
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         MOJOBOX_OFFLINE_TEST=1
+        JUCE_USE_FLAC=0
+        JUCE_USE_OGGVORBIS=0
+        JUCE_USE_OPUS=0
+        JUCE_USE_WEBP=0
+        JUCE_USE_MP3AUDIOFORMAT=0
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=0
         JucePlugin_Name="Mojo Box"
         JucePlugin_IsSynth=0
         JucePlugin_WantsMidiInput=0
