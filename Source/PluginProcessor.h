@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Params.h"
 #include "dsp/ModuleSlot.h"
+#include "dsp/Tube2Module.h"
 
 #include <array>
 #include <vector>
@@ -52,6 +53,10 @@ private:
     std::atomic<float>* pInGain  = nullptr;
     std::atomic<float>* pOutGain = nullptr;
     std::array<std::atomic<float>*, numSlots> pOn {};
+    std::atomic<float>* pTubeInput = nullptr;
+    std::atomic<float>* pTubeTube  = nullptr;
+
+    Tube2Module* tube2Module = nullptr;   // gehoert slots[tube2]
 
     juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> inGain { 1.0 }, outGain { 1.0 };
 

@@ -12,6 +12,13 @@ jobs:
       - name: Quellcode holen
         uses: actions/checkout@v4
 
+      - name: Airwindows-Portierungen unveraendert? (neu erzeugen und vergleichen)
+        shell: pwsh
+        run: |
+          python ci/airwindows_port.py PearLiteEQ WoodenBox WoodenChest Weave Tube2
+          git diff --exit-code -- Source/dsp/airwindows
+          if ($LASTEXITCODE -ne 0) { Write-Error "Source/dsp/airwindows wurde von Hand veraendert"; exit 1 }
+
       - name: Visual-Studio-Werkzeuge (cl, dumpbin) bereitstellen
         uses: ilammy/msvc-dev-cmd@v1
         with:

@@ -4,6 +4,8 @@
 // Speicherreservierungen im Audio-Thread, Speichern/Laden des Zustands.
 
 #include "../Source/PluginProcessor.h"
+#include "../Source/dsp/airwindows/Tube2.h"
+#include "reference/RefPlugin.h"
 
 #include <atomic>
 #include <cmath>
@@ -45,8 +47,6 @@ static void setParam (MojoBoxAudioProcessor& p, const char* id, float realValue)
     param->setValueNotifyingHost (param->convertTo0to1 (realValue));
 }
 
-static const char* allParamIDs[] = { ParamID::inputGain, ParamID::outputGain, ParamID::transistorOn, ParamID::pearOn,
-                                     ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn };
 
 enum class Signal { silence, sine, loudSine, extremeNoise, denormals, impulse, dcOffset };
 
@@ -110,8 +110,8 @@ static void runCase (double sr, int maxBlock, bool variableBlocks, Signal sig, b
         buffer.setSize (2, n, false, false, true); // kein Realloc: Kapazitaet bleibt
 
         if (fuzzParams)  // zufaellige Parameterwerte, wie wilde Automation
-            for (auto* id : allParamIDs)
-                proc.apvts.getParameter (id)->setValueNotifyingHost ((float) (rng() % 1000) / 999.0f);
+            for (auto* prm : proc.getParameters())
+                prm->setValueNotifyingHost ((float) (rng() % 1000) / 999.0f);
         fill (buffer, sig, sr, pos, rng);
 
         allocCount = 0;
@@ -246,6 +246,84 @@ static void testBypassClickFree()
     }
 }
 
+//==============================================================================
+// Vergleich Portierung <-> unveraendertes Airwindows-Original, Sample fuer Sample.
+// Unterschiede duerfen nur aus der Float-Rundung des Originals (Ausgang ist float)
+// und dem zufaelligen Dither-/Rausch-Startwert stammen (~1e-7). Unter 0.1 wird absolut
+// gemessen: das Airwindows-Grundrauschen (~ -160 dB) ist zufaellig und darf abweichen.
+static void setPortParams (airwindows_Tube2::Tube2& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; }
+
+template <typename Port>
+static void compareWithReference (const char* name, int numParams, const std::vector<std::vector<float>>& paramSets)
+{
+    std::mt19937 rng (777);
+    std::uniform_real_distribution<float> uni (-1.0f, 1.0f);
+    double worst = 0.0;
+
+    for (double sr : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
+        for (const auto& params : paramSets)
+            for (float level : { 0.05f, 0.7f, 4.0f })   // leise, normal, stark uebersteuert
+            {
+                auto ref = makeReference (name);
+                Port port;
+                ref->setSampleRate ((float) sr);
+                port.setSampleRate ((double) (float) sr); // Original rechnet mit float-Samplerate
+                for (int i = 0; i < numParams; ++i)
+                    ref->setParameter (i, params[(size_t) i]);
+
+                const int total = (int) (sr * 0.5);
+                std::vector<float> inL (1024), inR (1024), outL (1024), outR (1024);
+                std::vector<double> pL (1024), pR (1024);
+                double phase = 0.0;
+
+                for (int pos = 0; pos < total;)
+                {
+                    const int n = 1 + (int) (rng() % 1024u);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        phase += 2.0 * juce::MathConstants<double>::pi * 110.0 / sr;
+                        // Sinus + Rauschen + gelegentliche Impulse, links/rechts verschieden
+                        inL[(size_t) i] = level * (0.6f * (float) std::sin (phase) + 0.3f * uni (rng));
+                        inR[(size_t) i] = level * (0.5f * (float) std::sin (phase * 1.5) + 0.3f * uni (rng));
+                        if (rng() % 3000 == 0) inL[(size_t) i] = level;
+                        pL[(size_t) i] = inL[(size_t) i];
+                        pR[(size_t) i] = inR[(size_t) i];
+                    }
+                    float* ins[2]  = { inL.data(), inR.data() };
+                    float* outs[2] = { outL.data(), outR.data() };
+                    ref->process (ins, outs, n);
+
+                    // Parameter wie im Original: Variablen A, B, ... direkt
+                    setPortParams (port, params);
+                    port.processReplacing (pL.data(), pR.data(), n);
+
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const double eL = std::abs ((double) outL[(size_t) i] - pL[(size_t) i]) / (0.1 + std::abs ((double) outL[(size_t) i]));
+                        const double eR = std::abs ((double) outR[(size_t) i] - pR[(size_t) i]) / (0.1 + std::abs ((double) outR[(size_t) i]));
+                        if (std::max (eL, eR) > worst && std::getenv ("MOJO_DEBUG"))
+                            std::printf ("    sr=%.0f A=%.2f B=%.2f lvl=%.2f pos=%d ref=%.9g port=%.9g\n", sr, params[0], params.size() > 1 ? params[1] : 0.0f,
+                                         level, pos + i, (double) outL[(size_t) i], pL[(size_t) i]);
+                        worst = std::max (worst, std::max (eL, eR));
+                        if (! std::isfinite (pL[(size_t) i]) || ! std::isfinite (pR[(size_t) i])) worst = 1.0e9;
+                    }
+                    pos += n;
+                }
+            }
+
+    std::printf ("  %s: groesste Abweichung zum Original %.2e (relativ)\n", name, worst);
+    CHECK (worst < 1.0e-5, "%s weicht vom Airwindows-Original ab: %.3e", name, worst);
+}
+
+static void testAirwindowsPorts()
+{
+    std::vector<std::vector<float>> tubeSets;
+    for (float a : { 0.0f, 0.25f, 0.5f, 1.0f })
+        for (float b : { 0.0f, 0.3f, 0.5f, 0.77f, 1.0f })
+            tubeSets.push_back ({ a, b });
+    compareWithReference<airwindows_Tube2::Tube2> ("Tube2", 2, tubeSets);
+}
+
 static void testLayouts()
 {
     MojoBoxAudioProcessor p;
@@ -267,6 +345,7 @@ int main()
     testStateRoundTrip();
     testGain();
     testBypassClickFree();
+    testAirwindowsPorts();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };

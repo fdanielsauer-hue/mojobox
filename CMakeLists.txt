@@ -79,6 +79,26 @@ target_link_libraries(MojoBox
 # ---------------------------------------------------------------------------
 option(MOJOBOX_BUILD_TESTS "Offline-Tests bauen" ON)
 if(MOJOBOX_BUILD_TESTS)
+    # Unveraenderte Airwindows-Originale als Referenz fuer Bit-Vergleiche
+    set(AW_PLUGINS PearLiteEQ WoodenBox WoodenChest Weave Tube2)
+    set(AW_REF_SOURCES)
+    foreach(aw ${AW_PLUGINS})
+        set(_f1 third_party/airwindows/${aw}/${aw}.cpp)
+        set(_f2 third_party/airwindows/${aw}/${aw}Proc.cpp)
+        set(_f3 tests/reference/Ref_${aw}.cpp)
+        list(APPEND AW_REF_SOURCES ${_f1} ${_f2} ${_f3})
+        set_source_files_properties(${_f1} ${_f2} ${_f3} PROPERTIES
+            COMPILE_DEFINITIONS "createEffectInstance=createEffectInstance_${aw}"
+            INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/airwindows/${aw}")
+    endforeach()
+    add_library(AirwindowsReference STATIC ${AW_REF_SOURCES} tests/reference/RefFactory.cpp)
+    target_include_directories(AirwindowsReference PUBLIC tests/reference)
+    if(MSVC)
+        target_compile_options(AirwindowsReference PRIVATE /w)
+    else()
+        target_compile_options(AirwindowsReference PRIVATE -w)
+    endif()
+
     juce_add_console_app(MojoBoxTests PRODUCT_NAME "MojoBoxTests")
     target_sources(MojoBoxTests PRIVATE
         tests/OfflineTests.cpp
@@ -99,7 +119,9 @@ if(MOJOBOX_BUILD_TESTS)
         JucePlugin_WantsMidiInput=0
         JucePlugin_ProducesMidiOutput=0
         JucePlugin_IsMidiEffect=0)
+    target_include_directories(MojoBoxTests PRIVATE third_party/airwindows)
     target_link_libraries(MojoBoxTests PRIVATE
+        AirwindowsReference
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags

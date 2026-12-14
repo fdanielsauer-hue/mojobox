@@ -14,6 +14,9 @@ namespace ParamID
     inline constexpr const char* woodenOn     = "woodOn";
     inline constexpr const char* weaveOn      = "weaveOn";
     inline constexpr const char* tubeOn       = "tubeOn";
+
+    inline constexpr const char* tubeInput = "tubeInput";
+    inline constexpr const char* tubeTube  = "tubeTube";
 }
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLayout()
@@ -37,6 +40,15 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLa
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::woodenOn,     1 }, "Wooden",     true, onOff));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::weaveOn,      1 }, "Weave",      true, onOff));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::tubeOn,       1 }, "Tube2",      true, onOff));
+
+    // Airwindows-Regler: 0..1 wie im Original, Anzeige mit zwei Nachkommastellen
+    auto awAttr = AudioParameterFloatAttributes()
+                      .withStringFromValueFunction ([] (float v, int) { return String (v, 2); });
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::tubeInput, 1 }, "Tube2 Input",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::tubeTube, 1 }, "Tube2 Tube",
+                                                       NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
 
     return layout;
 }

@@ -38,7 +38,7 @@ $vexOk = @('verr','verw')
 $dispatchedOk = @('_Sqr_error_x86_x64_fma')   # alte Nicht-AVX-Befehle, die mit "v" beginnen
 
 $objs = Get-ChildItem -Path $BuildDir -Recurse -Filter *.obj |
-  Where-Object { $_.FullName -notmatch '\\_deps\\' -and $_.FullName -notmatch 'MojoBoxTests' -and $_.FullName -notmatch 'juceaide' }
+  Where-Object { $_.FullName -notmatch '\\_deps\\' -and $_.FullName -notmatch 'MojoBoxTests' -and $_.FullName -notmatch 'juceaide' -and $_.FullName -notmatch 'AirwindowsReference' }
 
 if ($objs.Count -eq 0) { Write-Error "Keine Objektdateien gefunden in $BuildDir" }
 

@@ -14,6 +14,12 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     pOn[wooden]     = apvts.getRawParameterValue (ParamID::woodenOn);
     pOn[weave]      = apvts.getRawParameterValue (ParamID::weaveOn);
     pOn[tube2]      = apvts.getRawParameterValue (ParamID::tubeOn);
+    pTubeInput = apvts.getRawParameterValue (ParamID::tubeInput);
+    pTubeTube  = apvts.getRawParameterValue (ParamID::tubeTube);
+
+    auto t2 = std::make_unique<Tube2Module>();
+    tube2Module = t2.get();
+    slots[tube2].setModule (std::move (t2));
 }
 
 bool MojoBoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -60,6 +66,8 @@ void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     outGain.setTargetValue (juce::Decibels::decibelsToGain ((double) pOutGain->load()));
     for (int s = 0; s < numSlots; ++s)
         slots[(size_t) s].setEnabled (pOn[(size_t) s]->load() > 0.5f);
+
+    tube2Module->setParameters (pTubeInput->load(), pTubeTube->load());
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getWritePointer (1);
