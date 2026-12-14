@@ -25,7 +25,12 @@ jobs:
 
       # clang-cl statt cl.exe: cl.exe (VS 2026) erzeugt auf x64 ungefragt SSE4.1-Befehle.
       - name: CMake konfigurieren (clang-cl, Ninja, nur SSE2)
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DFETCHCONTENT_BASE_DIR="${{ github.workspace }}/deps"
+        shell: pwsh
+        run: |
+          # das zu Visual Studio gehoerende clang-cl nehmen (passt zur Standardbibliothek)
+          $clang = (Join-Path $env:llvmX64 "clang-cl.exe") -replace '\\','/'
+          & $clang --version
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang" "-DFETCHCONTENT_BASE_DIR=${{ github.workspace }}/deps"
 
       - name: Bauen (Release)
         run: cmake --build build --parallel
