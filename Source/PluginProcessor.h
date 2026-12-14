@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "dsp/ModuleSlot.h"
 #include "dsp/Tube2Module.h"
+#include "dsp/PearLiteEQModule.h"
 
 #include <array>
 #include <vector>
@@ -53,10 +54,14 @@ private:
     std::atomic<float>* pInGain  = nullptr;
     std::atomic<float>* pOutGain = nullptr;
     std::array<std::atomic<float>*, numSlots> pOn {};
+    std::atomic<float>* pEqHigh = nullptr;
+    std::atomic<float>* pEqBass = nullptr;
     std::atomic<float>* pTubeInput = nullptr;
     std::atomic<float>* pTubeTube  = nullptr;
 
-    Tube2Module* tube2Module = nullptr;   // gehoert slots[tube2]
+    // Zeiger auf die Module (gehoeren den slots)
+    PearLiteEQModule* pearModule = nullptr;
+    Tube2Module* tube2Module = nullptr;
 
     juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> inGain { 1.0 }, outGain { 1.0 };
 

@@ -14,8 +14,14 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     pOn[wooden]     = apvts.getRawParameterValue (ParamID::woodenOn);
     pOn[weave]      = apvts.getRawParameterValue (ParamID::weaveOn);
     pOn[tube2]      = apvts.getRawParameterValue (ParamID::tubeOn);
+    pEqHigh = apvts.getRawParameterValue (ParamID::eqHigh);
+    pEqBass = apvts.getRawParameterValue (ParamID::eqBass);
     pTubeInput = apvts.getRawParameterValue (ParamID::tubeInput);
     pTubeTube  = apvts.getRawParameterValue (ParamID::tubeTube);
+
+    auto eq = std::make_unique<PearLiteEQModule>();
+    pearModule = eq.get();
+    slots[pearLiteEQ].setModule (std::move (eq));
 
     auto t2 = std::make_unique<Tube2Module>();
     tube2Module = t2.get();
@@ -67,6 +73,7 @@ void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     for (int s = 0; s < numSlots; ++s)
         slots[(size_t) s].setEnabled (pOn[(size_t) s]->load() > 0.5f);
 
+    pearModule->setParameters (pEqHigh->load(), pEqBass->load());
     tube2Module->setParameters (pTubeInput->load(), pTubeTube->load());
 
     float* L = buffer.getWritePointer (0);

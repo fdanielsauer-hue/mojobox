@@ -5,6 +5,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/dsp/airwindows/Tube2.h"
+#include "../Source/dsp/airwindows/PearLiteEQ.h"
 #include "reference/RefPlugin.h"
 
 #include <atomic>
@@ -252,6 +253,7 @@ static void testBypassClickFree()
 // und dem zufaelligen Dither-/Rausch-Startwert stammen (~1e-7). Unter 0.1 wird absolut
 // gemessen: das Airwindows-Grundrauschen (~ -160 dB) ist zufaellig und darf abweichen.
 static void setPortParams (airwindows_Tube2::Tube2& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; }
+static void setPortParams (airwindows_PearLiteEQ::PearLiteEQ& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; p.D = v[3]; }
 
 template <typename Port>
 static void compareWithReference (const char* name, int numParams, const std::vector<std::vector<float>>& paramSets)
@@ -322,6 +324,59 @@ static void testAirwindowsPorts()
         for (float b : { 0.0f, 0.3f, 0.5f, 0.77f, 1.0f })
             tubeSets.push_back ({ a, b });
     compareWithReference<airwindows_Tube2::Tube2> ("Tube2", 2, tubeSets);
+
+    std::vector<std::vector<float>> eqSets = { { 0.5f, 0.5f, 0.5f, 0.5f }, { 0.0f, 0.5f, 0.5f, 1.0f }, { 1.0f, 0.5f, 0.5f, 0.0f },
+                                               { 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.0f }, { 0.2f, 0.9f, 0.1f, 0.7f } };
+    compareWithReference<airwindows_PearLiteEQ::PearLiteEQ> ("PearLiteEQ", 4, eqSets);
+}
+
+// Pegel (dB) eines Sinus der Frequenz f nach dem Port, eingeschwungen.
+template <typename Port>
+static double measureGainDb (const std::vector<float>& params, double sr, double f, float amp = 0.1f)
+{
+    Port port;
+    port.setSampleRate (sr);
+    setPortParams (port, params);
+    const int n = (int) sr;            // 1 s
+    std::vector<double> L ((size_t) n), R ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        L[(size_t) i] = R[(size_t) i] = amp * std::sin (2.0 * juce::MathConstants<double>::pi * f * i / sr);
+    port.processReplacing (L.data(), R.data(), n);
+    double sumOut = 0.0, sumIn = 0.0;
+    for (int i = n / 2; i < n; ++i)
+    {
+        const double x = amp * std::sin (2.0 * juce::MathConstants<double>::pi * f * i / sr);
+        sumOut += L[(size_t) i] * L[(size_t) i];
+        sumIn  += x * x;
+    }
+    return 10.0 * std::log10 (sumOut / sumIn);
+}
+
+static void testPearLiteEQResponse()
+{
+    using P = airwindows_PearLiteEQ::PearLiteEQ;
+    const double freqs[] = { 30, 60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000 };
+    struct Setting { const char* name; std::vector<float> p; };
+    const Setting settings[] = { { "neutral   ", { 0.5f, 0.5f, 0.5f, 0.5f } },
+                                 { "Bass 1.0  ", { 0.5f, 0.5f, 0.5f, 1.0f } },
+                                 { "Bass 0.0  ", { 0.5f, 0.5f, 0.5f, 0.0f } },
+                                 { "High 1.0  ", { 1.0f, 0.5f, 0.5f, 0.5f } },
+                                 { "High 0.0  ", { 0.0f, 0.5f, 0.5f, 0.5f } } };
+    for (double sr : { 44100.0, 96000.0 })
+    {
+        std::printf ("  PearLiteEQ Frequenzgang (dB) bei %.0f Hz:\n            ", sr);
+        for (double f : freqs) std::printf ("%7.0f", f);
+        std::printf ("\n");
+        for (const auto& st : settings)
+        {
+            std::printf ("  %s", st.name);
+            for (double f : freqs) std::printf ("%7.2f", measureGainDb<P> (st.p, sr, f));
+            std::printf ("\n");
+        }
+    }
+    CHECK (std::abs (measureGainDb<P> ({ 0.5f, 0.5f, 0.5f, 0.5f }, 44100.0, 1000.0)) < 0.05, "PearLiteEQ neutral ist nicht neutral");
+    CHECK (measureGainDb<P> ({ 0.5f, 0.5f, 0.5f, 1.0f }, 44100.0, 60.0) > 1.0, "Bass hebt die Tiefen nicht an");
+    CHECK (measureGainDb<P> ({ 1.0f, 0.5f, 0.5f, 0.5f }, 44100.0, 12000.0) > 1.0, "High hebt die Hoehen nicht an");
 }
 
 static void testLayouts()
@@ -346,6 +401,7 @@ int main()
     testGain();
     testBypassClickFree();
     testAirwindowsPorts();
+    testPearLiteEQResponse();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };
