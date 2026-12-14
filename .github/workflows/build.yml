@@ -1,0 +1,73 @@
+name: Build Mojo Box (Windows VST3)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Quellcode holen
+        uses: actions/checkout@v4
+
+      - name: Visual-Studio-Werkzeuge (cl, dumpbin) bereitstellen
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: JUCE-Download zwischenspeichern
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: juce-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: CMake konfigurieren
+        run: cmake -B build -A x64 -DFETCHCONTENT_BASE_DIR="${{ github.workspace }}/deps"
+
+      - name: Bauen (Release)
+        run: cmake --build build --config Release --parallel
+
+      - name: Befehlssatz pruefen (nur SSE2, Phenom-II-tauglich)
+        shell: pwsh
+        run: ./ci/check_isa.ps1 -BuildDir build
+
+      - name: Offline-Tests (Stille, laute Signale, Denormals, Samplerates, Blockgroessen)
+        shell: pwsh
+        run: ./build/MojoBoxTests_artefacts/Release/MojoBoxTests.exe
+
+      - name: pluginval herunterladen
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+
+      - name: pluginval (Strictness 10)
+        shell: pwsh
+        run: |
+          $plugin = "build/MojoBox_artefacts/Release/VST3/Mojo Box.vst3"
+          ./pluginval/pluginval.exe --strictness-level 10 --validate-in-process --timeout-ms 900000 --output-dir pluginval-log "$plugin"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Paket zusammenstellen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -Recurse "build/MojoBox_artefacts/Release/VST3/Mojo Box.vst3" out/
+          Copy-Item LICENSES -Recurse out/
+          Copy-Item README.md out/
+
+      - name: Artefakt hochladen (VST3 zum Herunterladen)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MojoBox-VST3-Windows
+          path: out/
+
+      - name: pluginval-Protokoll hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-log
+          path: pluginval-log/
+          if-no-files-found: ignore
