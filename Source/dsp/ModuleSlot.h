@@ -46,7 +46,7 @@ public:
             return;
         }
 
-        if (gain <= 0.0)
+        if (gain <= 0.0 && module->resetOnEnable())
             module->reset();                          // Einschalten: mit frischem Zustand beginnen
 
         std::copy (L, L + n, dryL.data());

@@ -6,6 +6,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/dsp/airwindows/Tube2.h"
 #include "../Source/dsp/airwindows/PearLiteEQ.h"
+#include "../Source/dsp/airwindows/Weave.h"
 #include "reference/RefPlugin.h"
 
 #include <atomic>
@@ -253,6 +254,7 @@ static void testBypassClickFree()
 // und dem zufaelligen Dither-/Rausch-Startwert stammen (~1e-7). Unter 0.1 wird absolut
 // gemessen: das Airwindows-Grundrauschen (~ -160 dB) ist zufaellig und darf abweichen.
 static void setPortParams (airwindows_Tube2::Tube2& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; }
+static void setPortParams (airwindows_Weave::Weave& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; }
 static void setPortParams (airwindows_PearLiteEQ::PearLiteEQ& p, const std::vector<float>& v) { p.A = v[0]; p.B = v[1]; p.C = v[2]; p.D = v[3]; }
 
 template <typename Port>
@@ -328,6 +330,10 @@ static void testAirwindowsPorts()
     std::vector<std::vector<float>> eqSets = { { 0.5f, 0.5f, 0.5f, 0.5f }, { 0.0f, 0.5f, 0.5f, 1.0f }, { 1.0f, 0.5f, 0.5f, 0.0f },
                                                { 1.0f, 1.0f, 1.0f, 1.0f }, { 0.0f, 0.0f, 0.0f, 0.0f }, { 0.2f, 0.9f, 0.1f, 0.7f } };
     compareWithReference<airwindows_PearLiteEQ::PearLiteEQ> ("PearLiteEQ", 4, eqSets);
+
+    std::vector<std::vector<float>> weaveSets = { { 0.1f, 0.5f, 1.0f }, { 0.05f, 0.5f, 1.0f }, { 0.3f, 0.5f, 1.0f },
+                                                  { 1.0f, 0.5f, 1.0f }, { 0.6f, 0.0f, 0.7f }, { 0.2f, 1.0f, 0.4f } };
+    compareWithReference<airwindows_Weave::Weave> ("Weave", 3, weaveSets);
 }
 
 // Pegel (dB) eines Sinus der Frequenz f nach dem Port, eingeschwungen.
@@ -379,6 +385,59 @@ static void testPearLiteEQResponse()
     CHECK (measureGainDb<P> ({ 1.0f, 0.5f, 0.5f, 0.5f }, 44100.0, 12000.0) > 1.0, "High hebt die Hoehen nicht an");
 }
 
+// Pegel der Harmonischen 1..5 (dB bezogen auf Eingangs-Grundton) per Goertzel.
+struct Harmonics { double h[6] {}; };
+
+static double goertzelDb (const std::vector<double>& x, size_t start, double f, double sr, double refAmp)
+{
+    const double w = 2.0 * juce::MathConstants<double>::pi * f / sr;
+    double re = 0.0, im = 0.0;
+    const size_t n = x.size() - start;
+    for (size_t i = start; i < x.size(); ++i)
+    {
+        re += x[i] * std::cos (w * (double) (i - start));
+        im += x[i] * std::sin (w * (double) (i - start));
+    }
+    const double amp = 2.0 * std::sqrt (re * re + im * im) / (double) n;
+    return 20.0 * std::log10 (std::max (amp, 1.0e-12) / refAmp);
+}
+
+template <typename ProcessFn>
+static Harmonics analyseHarmonics (ProcessFn&& process, double sr, double f, double amp)
+{
+    const int n = (int) sr;  // 1 s, f so gewaehlt, dass ganze Perioden passen
+    std::vector<double> L ((size_t) n), R ((size_t) n);
+    for (int i = 0; i < n; ++i)
+        L[(size_t) i] = R[(size_t) i] = amp * std::sin (2.0 * juce::MathConstants<double>::pi * f * i / sr);
+    process (L.data(), R.data(), n);
+    Harmonics hm;
+    for (int k = 1; k <= 5; ++k)
+        hm.h[k] = goertzelDb (L, (size_t) (n / 2), f * k, sr, amp);
+    return hm;
+}
+
+static void printHarmonics (const char* label, const Harmonics& hm)
+{
+    std::printf ("    %-24s H1 %+6.1f  H2 %6.1f  H3 %6.1f  H4 %6.1f  H5 %6.1f dB\n", label, hm.h[1],
+                 hm.h[2] - hm.h[1], hm.h[3] - hm.h[1], hm.h[4] - hm.h[1], hm.h[5] - hm.h[1]);
+}
+
+static void testWeaveCharacter()
+{
+    std::printf ("  Weave (1 kHz; H1 = Pegelaenderung, H2..H5 relativ zum Grundton):\n");
+    for (float a : { 0.05f, 0.1f, 0.2f, 0.5f, 1.0f })
+        for (double amp : { 0.063, 0.5 })   // -24 dBFS und -6 dBFS
+        {
+            airwindows_Weave::Weave w;
+            w.setSampleRate (44100.0);
+            w.A = a; w.B = 0.5f; w.C = 1.0f;
+            auto hm = analyseHarmonics ([&] (double* L, double* R, int n) { w.processReplacing (L, R, n); }, 44100.0, 1000.0, amp);
+            char label[64];
+            std::snprintf (label, sizeof (label), "Input %.2f, %s", a, amp < 0.1 ? "-24 dBFS" : " -6 dBFS");
+            printHarmonics (label, hm);
+        }
+}
+
 static void testLayouts()
 {
     MojoBoxAudioProcessor p;
@@ -402,6 +461,7 @@ int main()
     testBypassClickFree();
     testAirwindowsPorts();
     testPearLiteEQResponse();
+    testWeaveCharacter();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };

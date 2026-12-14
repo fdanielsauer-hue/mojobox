@@ -18,6 +18,8 @@ namespace ParamID
     inline constexpr const char* eqHigh = "eqHigh";
     inline constexpr const char* eqBass = "eqBass";
 
+    inline constexpr const char* weaveInput = "weaveInput";
+
     inline constexpr const char* tubeInput = "tubeInput";
     inline constexpr const char* tubeTube  = "tubeTube";
 }
@@ -52,6 +54,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLa
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::eqHigh, 1 }, "PearLiteEQ High",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
+    // Weave Input: Original 0..1 (x10 intern, 0.1 = 0 dB). 0 waere Stille, daher ab 0.05 (-6 dB).
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::weaveInput, 1 }, "Weave Input",
+                                                       NormalisableRange<float> (0.05f, 1.0f), 0.1f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+                                                       { return String (v, 2) + " (" + String (20.0f * std::log10 (v * 10.0f), 1) + " dB)"; })));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::tubeInput, 1 }, "Tube2 Input",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::tubeTube, 1 }, "Tube2 Tube",

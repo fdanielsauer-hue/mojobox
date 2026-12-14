@@ -5,6 +5,7 @@
 #include "dsp/ModuleSlot.h"
 #include "dsp/Tube2Module.h"
 #include "dsp/PearLiteEQModule.h"
+#include "dsp/WeaveModule.h"
 
 #include <array>
 #include <vector>
@@ -56,11 +57,13 @@ private:
     std::array<std::atomic<float>*, numSlots> pOn {};
     std::atomic<float>* pEqHigh = nullptr;
     std::atomic<float>* pEqBass = nullptr;
+    std::atomic<float>* pWeaveInput = nullptr;
     std::atomic<float>* pTubeInput = nullptr;
     std::atomic<float>* pTubeTube  = nullptr;
 
     // Zeiger auf die Module (gehoeren den slots)
     PearLiteEQModule* pearModule = nullptr;
+    WeaveModule* weaveModule = nullptr;
     Tube2Module* tube2Module = nullptr;
 
     juce::SmoothedValue<double, juce::ValueSmoothingTypes::Multiplicative> inGain { 1.0 }, outGain { 1.0 };

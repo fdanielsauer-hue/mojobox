@@ -12,6 +12,11 @@ public:
     virtual void prepare (double sampleRate, int maxBlockSize) = 0;
     virtual void reset() = 0;
     virtual void process (double* left, double* right, int numSamples) = 0;
+
+    // Soll das Modul beim Wiedereinschalten (Bypass aus) frisch zurueckgesetzt werden?
+    // Ja fuer Module mit Gedaechtnis (Hall-/Verzoegerungspuffer), damit keine alten
+    // Reste erklingen. Nein, wo ein Reset nur eine Einblendrampe ausloesen wuerde.
+    virtual bool resetOnEnable() const { return true; }
 };
 
 // Platzhalter fuer noch nicht eingebaute Module: reicht unveraendert durch.
