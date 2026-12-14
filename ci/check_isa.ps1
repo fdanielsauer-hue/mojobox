@@ -30,7 +30,12 @@ $forbidden = @(
 )
 $forbiddenSet = New-Object 'System.Collections.Generic.HashSet[string]'
 $forbidden | ForEach-Object { [void]$forbiddenSet.Add($_) }
-$vexOk = @('verr','verw')   # alte Nicht-AVX-Befehle, die mit "v" beginnen
+$vexOk = @('verr','verw')
+
+# Funktionen, die nur nach einer CPU-Abfrage zur Laufzeit aufgerufen werden (geprueft):
+#  - MSVC-STL <cmath>: _Sqr_error_x86_x64_fma wird nur benutzt, wenn
+#    __isa_available >= AVX2 ist; sonst nimmt die STL den reinen SSE2-Ersatzweg.
+$dispatchedOk = @('_Sqr_error_x86_x64_fma')   # alte Nicht-AVX-Befehle, die mit "v" beginnen
 
 $objs = Get-ChildItem -Path $BuildDir -Recurse -Filter *.obj |
   Where-Object { $_.FullName -notmatch '\\_deps\\' -and $_.FullName -notmatch 'MojoBoxTests' -and $_.FullName -notmatch 'juceaide' }
@@ -49,7 +54,9 @@ foreach ($o in $objs) {
     if ($line -match '^\s+[0-9A-F]+:\s+([a-z][a-z0-9]*)') {
       $m = $Matches[1]
       $isVex = $m.StartsWith('v') -and -not ($vexOk -contains $m)
-      if ($isVex -or $forbiddenSet.Contains($m)) {
+      $allowed = $false
+      foreach ($d in $dispatchedOk) { if ($func.Contains($d)) { $allowed = $true } }
+      if (($isVex -or $forbiddenSet.Contains($m)) -and -not $allowed) {
         $key = "$m  ($($o.Name))  in $func"
         if (-not $bad.ContainsKey($key)) { $bad[$key] = 0 }
         $bad[$key]++
