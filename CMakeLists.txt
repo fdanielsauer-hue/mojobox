@@ -126,4 +126,21 @@ if(MOJOBOX_BUILD_TESTS)
         juce::juce_dsp
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+    # Laedt die gebaute .vst3 wie eine DAW (Latenz, Impuls, Zustand)
+    juce_add_console_app(MojoBoxHostTest PRODUCT_NAME "MojoBoxHostTest")
+    target_sources(MojoBoxHostTest PRIVATE tests/HostTest.cpp)
+    target_compile_definitions(MojoBoxHostTest PRIVATE
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_USE_FLAC=0
+        JUCE_USE_OGGVORBIS=0
+        JUCE_USE_OPUS=0
+        JUCE_USE_WEBP=0
+        JUCE_USE_MP3AUDIOFORMAT=0
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=0)
+    target_link_libraries(MojoBoxHostTest PRIVATE
+        juce::juce_audio_processors
+        juce::juce_recommended_config_flags)
 endif()

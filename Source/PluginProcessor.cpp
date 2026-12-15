@@ -38,6 +38,19 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     // useIntegerLatency = false: den Bruchteil gleichen wir selbst hochwertig aus (FractionalDelay)
     oversamplers[1] = std::make_unique<OS> (2, 1, OS::filterHalfBandFIREquiripple, true, false);
     oversamplers[2] = std::make_unique<OS> (2, 2, OS::filterHalfBandFIREquiripple, true, false);
+
+    // Bruchteil-Latenz je Faktor ermitteln und Ausgleichsfilter vorbereiten.
+    // Die Filterlatenz (in Samples) haengt nicht von der Samplerate ab.
+    for (size_t i = 1; i < oversamplers.size(); ++i)
+    {
+        const double raw = oversamplers[i]->getLatencyInSamples();
+        const double frac = std::ceil (raw - 1.0e-9) - raw;   // 0..1
+        needsFrac[i] = frac > 1.0e-9;
+        fracDelays[i].prepare (needsFrac[i] ? frac : 0.0);
+    }
+
+    // Latenz schon beim Laden korrekt melden (nicht erst beim Start der Wiedergabe)
+    setLatencySamples (latencyFor (juce::jlimit (0, 2, (int) std::lround (pOversampling->load()))));
 }
 
 bool MojoBoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -70,15 +83,6 @@ void MojoBoxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     {
         oversamplers[i]->initProcessing ((size_t) maxChunk);
         oversamplers[i]->reset();
-    }
-
-    // Bruchteil-Latenz je Faktor ermitteln und Ausgleichsfilter vorbereiten
-    for (size_t i = 1; i < oversamplers.size(); ++i)
-    {
-        const double raw = oversamplers[i]->getLatencyInSamples();
-        const double frac = std::ceil (raw - 1.0e-9) - raw;   // 0..1
-        needsFrac[i] = frac > 1.0e-9;
-        fracDelays[i].prepare (needsFrac[i] ? frac : 0.0);
     }
 
     // Dry-Ringpuffer gross genug fuer die groesste Latenz

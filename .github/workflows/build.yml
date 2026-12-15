@@ -50,6 +50,10 @@ jobs:
         shell: pwsh
         run: ./build/MojoBoxTests_artefacts/Release/MojoBoxTests.exe
 
+      - name: Host-Test (fertige .vst3 wie eine DAW laden; Latenz, Impuls, Zustand)
+        shell: pwsh
+        run: ./build/MojoBoxHostTest_artefacts/Release/MojoBoxHostTest.exe "build/MojoBox_artefacts/Release/VST3/Mojo Box.vst3"
+
       - name: pluginval herunterladen
         shell: pwsh
         run: |
