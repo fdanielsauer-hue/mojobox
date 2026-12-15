@@ -807,6 +807,20 @@ static void testPresets()
     }
     p.setCurrentProgram (0);
     CHECK (std::abs (value (p, ParamID::trDrive) - 3.0f) < 1.0e-4f, "Standard setzt Drive nicht zurueck");
+
+    // Zustand laden muss auch "krumme" Schalterwerte des Hosts zuruecksetzen (wie pluginval prueft)
+    {
+        juce::MemoryBlock mb;
+        p.getStateInformation (mb);
+        for (auto* prm : p.getParameters())
+        {
+            const float orig = prm->getValue();
+            prm->setValueNotifyingHost (0.898f);
+            p.setStateInformation (mb.getData(), (int) mb.getSize());
+            CHECK (std::abs (prm->getValue() - orig) < 1.0e-4f, "%s nach Laden %.3f statt %.3f",
+                   prm->getName (64).toRawUTF8(), prm->getValue(), orig);
+        }
+    }
     std::printf ("\n");
 }
 

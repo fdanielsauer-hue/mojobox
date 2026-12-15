@@ -278,7 +278,20 @@ void MojoBoxAudioProcessor::setStateInformation (const void* data, int sizeInByt
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+
+            // Jeden Parameter ausdruecklich auf den geladenen Wert bringen. Sonst kann z. B. ein
+            // Schalter, den der Host vorher auf 0.9 gesetzt hat, diesen Rohwert behalten.
+            for (auto* p : getParameters())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+                    if (auto* raw = apvts.getRawParameterValue (rp->getParameterID()))
+                    {
+                        const float norm = rp->convertTo0to1 (raw->load());
+                        if (std::abs (rp->getValue() - norm) > 1.0e-6f)
+                            rp->setValueNotifyingHost (norm);
+                    }
+        }
 }
 
 int MojoBoxAudioProcessor::getNumPrograms()
@@ -302,6 +315,26 @@ const juce::String MojoBoxAudioProcessor::getProgramName (int index)
 
 // Laedt ein Werks-Preset (Message-Thread). Alle Klangparameter ausser Oversampling werden gesetzt.
 void MojoBoxAudioProcessor::setCurrentProgram (int index)
+{
+    // VST3 kann die Programmwahl aus dem Audio-Thread melden: dort nichts aendern, sondern
+    // an den Message-Thread weiterreichen (keine Speicherreservierung, keine Sperren im Audio-Thread)
+    if (! juce::MessageManager::existsAndIsCurrentThread())
+    {
+        pendingProgram.store (index);
+        triggerAsyncUpdate();
+        return;
+    }
+    applyProgram (index);
+}
+
+void MojoBoxAudioProcessor::handleAsyncUpdate()
+{
+    const int index = pendingProgram.exchange (-1);
+    if (index >= 0)
+        applyProgram (index);
+}
+
+void MojoBoxAudioProcessor::applyProgram (int index)
 {
     int n = 0;
     const auto* presets = getMojoPresets (n);

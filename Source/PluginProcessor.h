@@ -16,14 +16,15 @@
 #include <memory>
 #include <vector>
 
-class MojoBoxAudioProcessor final : public juce::AudioProcessor
+class MojoBoxAudioProcessor final : public juce::AudioProcessor,
+                                    private juce::AsyncUpdater
 {
 public:
     // Reihenfolge der Module in der Kette (fest)
     enum Slot { transistor = 0, pearLiteEQ, wooden, weave, tube2, numSlots };
 
     MojoBoxAudioProcessor();
-    ~MojoBoxAudioProcessor() override = default;
+    ~MojoBoxAudioProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -64,6 +65,9 @@ public:
 
 private:
     void processChunk (float* outL, float* outR, int n);
+    void applyProgram (int index);           // nur Message-Thread
+    void handleAsyncUpdate() override;
+    std::atomic<int> pendingProgram { -1 };
     void applyOversampling (int newIndex);   // nur im Audio-Thread, ohne Speicherreservierung
     int latencyFor (int index) const;   // ganzzahlige Gesamtlatenz (Oversampling + Bruchteil-Ausgleich)
 
