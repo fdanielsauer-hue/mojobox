@@ -1,14 +1,27 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "ui/MojoLookAndFeel.h"
+#include "ui/Widgets.h"
 
-// Vorlaeufige Oberflaeche bis Etappe 5: alle Parameter als einfache Regler/Schalter.
-class MojoBoxAudioProcessorEditor final : public juce::GenericAudioProcessorEditor
+// Oberflaeche im Stil eines Vintage-HiFi-Verstaerkers. Alles wird in einer festen
+// Grundgroesse (baseW x baseH) gezeichnet und als Ganzes skaliert.
+class MojoBoxAudioProcessorEditor final : public juce::AudioProcessorEditor
 {
 public:
-    explicit MojoBoxAudioProcessorEditor (MojoBoxAudioProcessor& p)
-        : GenericAudioProcessorEditor (p)
-    {
-        setSize (460, 420);
-    }
+    explicit MojoBoxAudioProcessorEditor (MojoBoxAudioProcessor&);
+    ~MojoBoxAudioProcessorEditor() override;
+
+    void resized() override;
+
+    static constexpr int baseW = 1100, baseH = 460;
+
+private:
+    class Panel;
+
+    MojoBoxAudioProcessor& proc;
+    MojoLookAndFeel lnf;
+    std::unique_ptr<Panel> panel;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MojoBoxAudioProcessorEditor)
 };

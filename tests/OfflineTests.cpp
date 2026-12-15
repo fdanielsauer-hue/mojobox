@@ -4,6 +4,7 @@
 // Speicherreservierungen im Audio-Thread, Speichern/Laden des Zustands.
 
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include "../Source/dsp/airwindows/Tube2.h"
 #include "../Source/dsp/airwindows/PearLiteEQ.h"
 #include "../Source/dsp/airwindows/Weave.h"
@@ -771,9 +772,48 @@ static void testLayouts()
     CHECK (! p.checkBusesLayoutSupported (mono), "Mono sollte abgelehnt werden");
 }
 
-int main()
+// Bildschirmfoto der Oberflaeche (fuer die Entwicklung): MojoBoxTests --snapshot datei.png [Skalierung]
+static int snapshot (const juce::String& file, float scale)
+{
+    MojoBoxAudioProcessor p;
+    p.prepareToPlay (48000.0, 512);
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    int b = 0;
+    auto feed = [&]
+    {
+        for (int i = 0; i < 512; ++i)
+        {
+            const float v = 0.12f * std::sin (0.05f * (float) (b * 512 + i));
+            buf.setSample (0, i, v);
+            buf.setSample (1, i, v);
+        }
+        p.processBlock (buf, midi);
+        ++b;
+    };
+    for (int k = 0; k < 40; ++k) feed();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    ed->setSize (juce::roundToInt (MojoBoxAudioProcessorEditor::baseW * scale), juce::roundToInt (MojoBoxAudioProcessorEditor::baseH * scale));
+    // Zeiger einschwingen lassen
+    for (int i = 0; i < 60; ++i)
+    {
+        feed(); feed(); feed();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
+    }
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+    juce::File f (file);
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    juce::PNGImageFormat png;
+    return png.writeImageToStream (img, os) ? 0 : 1;
+}
+
+int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+
+    if (argc >= 3 && juce::String (argv[1]) == "--snapshot")
+        return snapshot (argv[2], argc >= 4 ? juce::String (argv[3]).getFloatValue() : 1.0f);
 
     std::printf ("Mojo Box Offline-Tests\n");
     testLayouts();

@@ -58,6 +58,10 @@ public:
     double getAutoGainDb() const { return autoGain.getGainDb(); }
     const AutoGain& getAutoGain() const { return autoGain; }
 
+    // VU-Anzeige: geglaetteter Effektivwert (linear, Stereo-Mittel), lock-frei fuer die Oberflaeche
+    float getMeterLevel (bool output) const { return (output ? meterOut : meterIn).load (std::memory_order_relaxed); }
+    juce::uint32 getMeterCounter() const { return meterCounter.load (std::memory_order_relaxed); }
+
 private:
     void processChunk (float* outL, float* outR, int n);
     void applyOversampling (int newIndex);   // nur im Audio-Thread, ohne Speicherreservierung
@@ -102,6 +106,11 @@ private:
     // Dry-Signal-Verzoegerung (= Latenz des Oversamplings), Ringpuffer
     std::vector<double> dryRingL, dryRingR;
     int dryWrite = 0, dryDelay = 0;
+
+    // Messung fuer die VU-Anzeige (nur Audio-Thread schreibt)
+    std::atomic<float> meterIn { 0.0f }, meterOut { 0.0f };
+    std::atomic<juce::uint32> meterCounter { 0 };
+    double meterMsIn = 0.0, meterMsOut = 0.0;
 
     std::vector<double> bufL, bufR, rawL, rawR;   // interne double-Puffer
     int maxChunk = 0;

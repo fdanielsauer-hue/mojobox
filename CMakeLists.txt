@@ -49,8 +49,17 @@ juce_add_plugin(MojoBox
     COPY_PLUGIN_AFTER_BUILD     FALSE
     VST3_CATEGORIES             Fx Distortion EQ)
 
+juce_add_binary_data(MojoBoxAssets
+    HEADER_NAME BinaryData.h
+    NAMESPACE BinaryData
+    SOURCES
+        Resources/fonts/Yellowtail-Regular.ttf
+        Resources/fonts/BarlowSemiCondensed-Medium.ttf
+        Resources/fonts/BarlowSemiCondensed-SemiBold.ttf)
+
 target_sources(MojoBox PRIVATE
-    Source/PluginProcessor.cpp)
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp)
 
 target_compile_definitions(MojoBox PUBLIC
     JUCE_WEB_BROWSER=0
@@ -68,6 +77,7 @@ target_compile_definitions(MojoBox PUBLIC
 
 target_link_libraries(MojoBox
     PRIVATE
+        MojoBoxAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -102,12 +112,14 @@ if(MOJOBOX_BUILD_TESTS)
     juce_add_console_app(MojoBoxTests PRODUCT_NAME "MojoBoxTests")
     target_sources(MojoBoxTests PRIVATE
         tests/OfflineTests.cpp
-        Source/PluginProcessor.cpp)
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp)
     target_compile_definitions(MojoBoxTests PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         MOJOBOX_OFFLINE_TEST=1
+        JUCE_MODAL_LOOPS_PERMITTED=1
         JUCE_USE_FLAC=0
         JUCE_USE_OGGVORBIS=0
         JUCE_USE_OPUS=0
@@ -122,6 +134,7 @@ if(MOJOBOX_BUILD_TESTS)
     target_include_directories(MojoBoxTests PRIVATE third_party/airwindows)
     target_link_libraries(MojoBoxTests PRIVATE
         AirwindowsReference
+        MojoBoxAssets
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags

@@ -185,6 +185,7 @@ void MojoBoxAudioProcessor::processChunk (float* outL, float* outR, int n)
     const int ringSize = (int) dryRingL.size();
 
     // 1. Eingang merken (Referenz fuer die Pegelanpassung), Input-Gain, Dry-Signal verzoegern
+    double sumIn = 0.0, sumOut = 0.0;
     for (int i = 0; i < n; ++i)
     {
         rawL[(size_t) i] = (double) outL[i];
@@ -194,6 +195,7 @@ void MojoBoxAudioProcessor::processChunk (float* outL, float* outR, int n)
         R[i] = rawR[(size_t) i] * g;
         dryRingL[(size_t) dryWrite] = L[i];
         dryRingR[(size_t) dryWrite] = R[i];
+        sumIn += L[i] * L[i] + R[i] * R[i];
         dryWrite = (dryWrite + 1) % ringSize;
     }
 
@@ -243,6 +245,22 @@ void MojoBoxAudioProcessor::processChunk (float* outL, float* outR, int n)
 
         outL[i] = (float) (yL * g * osFade);
         outR[i] = (float) (yR * g * osFade);
+        sumOut += (double) outL[i] * outL[i] + (double) outR[i] * outR[i];
+    }
+
+    // VU-Messung: mittlere Leistung, einpolig ueber ca. 50 ms geglaettet (Zeigertraegheit macht die Oberflaeche)
+    {
+        const double a = std::exp (-(double) n / (0.05 * hostRate));
+        const double msIn = sumIn / (2.0 * n), msOut = sumOut / (2.0 * n);
+        meterMsIn  = msIn  + a * (meterMsIn  - msIn);
+        meterMsOut = msOut + a * (meterMsOut - msOut);
+        if (! (meterMsIn < 1.0e6)) meterMsIn = 1.0e6;     // auch NaN abfangen
+        if (! (meterMsOut < 1.0e6)) meterMsOut = 1.0e6;
+        if (meterMsIn < 1.0e-20) meterMsIn = 0.0;          // keine Denormals
+        if (meterMsOut < 1.0e-20) meterMsOut = 0.0;
+        meterIn.store ((float) std::sqrt (meterMsIn), std::memory_order_relaxed);
+        meterOut.store ((float) std::sqrt (meterMsOut), std::memory_order_relaxed);
+        meterCounter.fetch_add (1, std::memory_order_relaxed);
     }
 
     if (pendingOsIndex != osIndex && osFade <= 0.0)
