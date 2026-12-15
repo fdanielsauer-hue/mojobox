@@ -186,16 +186,19 @@ public:
         if (background.isNull() || std::abs (ps - bgScale) > 0.01f)
         {
             bgScale = ps;
-            background = Image (Image::RGB, jmax (1, roundToInt (baseW * ps)), jmax (1, roundToInt (baseH * ps)), false);
-            Graphics bg (background);
-            bg.addTransform (AffineTransform::scale (ps));
-            drawBackground (bg);
+            Image img (Image::ARGB, jmax (1, roundToInt (baseW * ps)), jmax (1, roundToInt (baseH * ps)), true, SoftwareImageType());
+            {
+                Graphics bg (img);
+                bg.addTransform (AffineTransform::scale (ps));
+                drawBackground (bg, img, ps);
+            }
+            background = NativeImageType().convert (img);
         }
         g.drawImageTransformed (background, AffineTransform::scale (1.0f / bgScale));
     }
 
 private:
-    void drawBackground (Graphics& g)
+    void drawBackground (Graphics& g, Image& img, float ps)
     {
         const float W = (float) baseW, H = (float) baseH;
 
@@ -221,35 +224,14 @@ private:
             }
             g.setColour (Colour (0x33ffffff));
             g.drawHorizontalLine (1, 0.0f, W);
+            render::addGrain (img, (Rectangle<float> (0.0f, 0.0f, W, topH) * ps).toNearestInt(), 0.012f, 4242u);
         }
 
         // --- Gebuerstete Aluminium-Front
         const auto front = Rectangle<float> (8.0f, topH, W - 16.0f, H - topH - bottomLip);
         {
-            ColourGradient base (Colour (0xffdcdcda), 0, front.getY(), Colour (0xffb5b5b2), 0, front.getBottom(), false);
-            base.addColour (0.45, Colour (0xffcfcfcc));
-            g.setGradientFill (base);
-            g.fillRect (front);
-
-            Random rnd (19731);   // feste Saat: immer dasselbe Muster
-            const int rows = (int) (front.getHeight() * jmax (1.0f, bgScale) * 1.0f);
-            for (int i = 0; i < rows * 5; ++i)
-            {
-                const float y = front.getY() + rnd.nextFloat() * front.getHeight();
-                const float len = 40.0f + rnd.nextFloat() * 380.0f;
-                const float x = front.getX() - 100.0f + rnd.nextFloat() * (front.getWidth() + 100.0f);
-                const bool light = rnd.nextBool();
-                g.setColour (light ? Colour::fromFloatRGBA (1, 1, 1, 0.05f + 0.10f * rnd.nextFloat())
-                                   : Colour::fromFloatRGBA (0, 0, 0, 0.03f + 0.06f * rnd.nextFloat()));
-                g.fillRect (Rectangle<float> (x, y, len, 0.6f).getIntersection (front));
-            }
-            // Lichtverlauf (leichter Glanzstreifen)
-            ColourGradient sheen (Colour (0x00ffffff), front.getX(), 0, Colour (0x00ffffff), front.getRight(), 0, false);
-            sheen.addColour (0.33, Colour (0x22ffffff));
-            sheen.addColour (0.5, Colour (0x00ffffff));
-            sheen.addColour (0.8, Colour (0x14ffffff));
-            g.setGradientFill (sheen);
-            g.fillRect (front);
+            // fotorealistisches gebuerstetes Aluminium, pixelweise berechnet
+            render::brushedAluminium (img, (front * ps).toNearestInt(), ps, 19731u);
 
             // Kanten
             g.setColour (Colour (0xccffffff));

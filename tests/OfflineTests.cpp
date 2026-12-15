@@ -801,6 +801,23 @@ static int snapshot (const juce::String& file, float scale)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (30);
     }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+
+    // Zeichenaufwand: alle Knoepfe gleichzeitig drehen und komplett neu zeichnen
+    {
+        juce::Image frame (juce::Image::ARGB, ed->getWidth(), ed->getHeight(), true, juce::SoftwareImageType());
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const int frames = 30;
+        for (int f = 0; f < frames; ++f)
+        {
+            for (auto* prm : p.getParameters())
+                if (dynamic_cast<juce::AudioParameterFloat*> (prm) != nullptr)
+                    prm->setValueNotifyingHost ((float) ((f * 7) % 30) / 30.0f);
+            juce::Graphics g (frame);
+            ed->paintEntireComponent (g, true);
+        }
+        std::printf ("Oberflaeche: %.1f ms pro Bild (alle Knoepfe gedreht, Skalierung %.1f)\n",
+                     (juce::Time::getMillisecondCounterHiRes() - t0) / frames, scale);
+    }
     juce::File f (file);
     f.deleteFile();
     juce::FileOutputStream os (f);
