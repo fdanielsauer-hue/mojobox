@@ -9,6 +9,10 @@ namespace ParamID
     inline constexpr const char* inputGain  = "inGain";
     inline constexpr const char* outputGain = "outGain";
 
+    inline constexpr const char* mix          = "mix";
+    inline constexpr const char* autoGain     = "autoGain";
+    inline constexpr const char* oversampling = "oversampling";
+
     inline constexpr const char* transistorOn = "trOn";
     inline constexpr const char* pearOn       = "eqOn";
     inline constexpr const char* woodenOn     = "woodOn";
@@ -43,6 +47,15 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLa
                                                        NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, dbAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::outputGain, 1 }, "Output",
                                                        NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, dbAttr));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::mix, 1 }, "Mix",
+                                                       NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
+                                                       AudioParameterFloatAttributes().withLabel ("%")
+                                                           .withStringFromValueFunction ([] (float v, int) { return String (v, 0) + " %"; })));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamID::autoGain, 1 }, "Auto-Pegel", true,
+                                                      AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool b, int) { return b ? String ("Ein") : String ("Aus"); })));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamID::oversampling, 1 }, "Oversampling",
+                                                        StringArray { "1x", "2x", "4x" }, 1));
 
     auto onOff = AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool b, int) { return b ? String ("Ein") : String ("Aus"); });
 

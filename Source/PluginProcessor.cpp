@@ -14,35 +14,30 @@ MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     pOn[wooden]     = apvts.getRawParameterValue (ParamID::woodenOn);
     pOn[weave]      = apvts.getRawParameterValue (ParamID::weaveOn);
     pOn[tube2]      = apvts.getRawParameterValue (ParamID::tubeOn);
-    pTrDrive = apvts.getRawParameterValue (ParamID::trDrive);
-    pEqHigh = apvts.getRawParameterValue (ParamID::eqHigh);
-    pEqBass = apvts.getRawParameterValue (ParamID::eqBass);
+    pTrDrive    = apvts.getRawParameterValue (ParamID::trDrive);
+    pEqHigh     = apvts.getRawParameterValue (ParamID::eqHigh);
+    pEqBass     = apvts.getRawParameterValue (ParamID::eqBass);
     pWoodType   = apvts.getRawParameterValue (ParamID::woodType);
     pWoodSelect = apvts.getRawParameterValue (ParamID::woodSelect);
     pWoodDepth  = apvts.getRawParameterValue (ParamID::woodDepth);
     pWeaveInput = apvts.getRawParameterValue (ParamID::weaveInput);
-    pTubeInput = apvts.getRawParameterValue (ParamID::tubeInput);
-    pTubeTube  = apvts.getRawParameterValue (ParamID::tubeTube);
+    pTubeInput  = apvts.getRawParameterValue (ParamID::tubeInput);
+    pTubeTube   = apvts.getRawParameterValue (ParamID::tubeTube);
+    pMix          = apvts.getRawParameterValue (ParamID::mix);
+    pAutoGain     = apvts.getRawParameterValue (ParamID::autoGain);
+    pOversampling = apvts.getRawParameterValue (ParamID::oversampling);
 
-    auto tr = std::make_unique<TransistorModule>();
-    transistorModule = tr.get();
-    slots[transistor].setModule (std::move (tr));
+    auto tr = std::make_unique<TransistorModule>(); transistorModule = tr.get(); slots[transistor].setModule (std::move (tr));
+    auto eq = std::make_unique<PearLiteEQModule>(); pearModule       = eq.get(); slots[pearLiteEQ].setModule (std::move (eq));
+    auto wd = std::make_unique<WoodenModule>();     woodenModule     = wd.get(); slots[wooden].setModule (std::move (wd));
+    auto wv = std::make_unique<WeaveModule>();      weaveModule      = wv.get(); slots[weave].setModule (std::move (wv));
+    auto t2 = std::make_unique<Tube2Module>();      tube2Module      = t2.get(); slots[tube2].setModule (std::move (t2));
 
-    auto eq = std::make_unique<PearLiteEQModule>();
-    pearModule = eq.get();
-    slots[pearLiteEQ].setModule (std::move (eq));
-
-    auto wd = std::make_unique<WoodenModule>();
-    woodenModule = wd.get();
-    slots[wooden].setModule (std::move (wd));
-
-    auto wv = std::make_unique<WeaveModule>();
-    weaveModule = wv.get();
-    slots[weave].setModule (std::move (wv));
-
-    auto t2 = std::make_unique<Tube2Module>();
-    tube2Module = t2.get();
-    slots[tube2].setModule (std::move (t2));
+    // Oversampler einmalig anlegen (linearphasige Halbband-FIR, ganzzahlige Latenz)
+    using OS = juce::dsp::Oversampling<double>;
+    // useIntegerLatency = false: den Bruchteil gleichen wir selbst hochwertig aus (FractionalDelay)
+    oversamplers[1] = std::make_unique<OS> (2, 1, OS::filterHalfBandFIREquiripple, true, false);
+    oversamplers[2] = std::make_unique<OS> (2, 2, OS::filterHalfBandFIREquiripple, true, false);
 }
 
 bool MojoBoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -52,28 +47,101 @@ bool MojoBoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
         && layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
+int MojoBoxAudioProcessor::latencyFor (int index) const
+{
+    if (index == 0)
+        return 0;
+    const double raw = oversamplers[(size_t) index]->getLatencyInSamples();
+    const int whole = (int) std::ceil (raw - 1.0e-9);
+    return needsFrac[(size_t) index] ? whole + FractionalDelay::integerDelay() : whole;
+}
+
 void MojoBoxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    hostRate = sampleRate;
     maxChunk = juce::jmax (1, samplesPerBlock);
+
     bufL.assign ((size_t) maxChunk, 0.0);
     bufR.assign ((size_t) maxChunk, 0.0);
+    rawL.assign ((size_t) maxChunk, 0.0);
+    rawR.assign ((size_t) maxChunk, 0.0);
 
+    for (size_t i = 1; i < oversamplers.size(); ++i)
+    {
+        oversamplers[i]->initProcessing ((size_t) maxChunk);
+        oversamplers[i]->reset();
+    }
+
+    // Bruchteil-Latenz je Faktor ermitteln und Ausgleichsfilter vorbereiten
+    for (size_t i = 1; i < oversamplers.size(); ++i)
+    {
+        const double raw = oversamplers[i]->getLatencyInSamples();
+        const double frac = std::ceil (raw - 1.0e-9) - raw;   // 0..1
+        needsFrac[i] = frac > 1.0e-9;
+        fracDelays[i].prepare (needsFrac[i] ? frac : 0.0);
+    }
+
+    // Dry-Ringpuffer gross genug fuer die groesste Latenz
+    const int maxLatency = juce::jmax (latencyFor (1), latencyFor (2));
+    dryRingL.assign ((size_t) (maxLatency + maxChunk + 1), 0.0);
+    dryRingR.assign ((size_t) (maxLatency + maxChunk + 1), 0.0);
+
+    // Module fuer die groesste Blocklaenge (4x) anlegen; spaeteres Umschalten reserviert nichts
     for (int s = 0; s < numSlots; ++s)
     {
         slots[(size_t) s].setEnabled (pOn[(size_t) s]->load() > 0.5f);
-        slots[(size_t) s].prepare (sampleRate, maxChunk);
+        slots[(size_t) s].prepare (sampleRate * 4.0, maxChunk * 4);
     }
 
     inGain.reset (sampleRate, 0.05);
     outGain.reset (sampleRate, 0.05);
+    mix.reset (sampleRate, 0.05);
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain ((double) pInGain->load()));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain ((double) pOutGain->load()));
+    mix.setCurrentAndTargetValue ((double) pMix->load() / 100.0);
+    autoGain.prepare (sampleRate);
+    osFadeStep = 1.0 / juce::jmax (1.0, 0.010 * sampleRate);   // 10 ms
+
+    // Oversampling-Faktor gemaess Parameter einstellen (setzt Modul-Rate und Latenz)
+    osIndex = -1;
+    applyOversampling (juce::jlimit (0, 2, (int) std::lround (pOversampling->load())));
+}
+
+void MojoBoxAudioProcessor::applyOversampling (int newIndex)
+{
+    osIndex = newIndex;
+    pendingOsIndex = newIndex;
+    const double rate = hostRate * (double) (1 << osIndex);
+
+    // gleiche Blocklaenge wie in prepareToPlay -> keine Speicherreservierung
+    for (auto& s : slots)
+        s.prepare (rate, maxChunk * 4);
+
+    if (osIndex > 0)
+    {
+        oversamplers[(size_t) osIndex]->reset();
+        fracDelays[(size_t) osIndex].reset();
+    }
+
+    dryDelay = latencyFor (osIndex);
+    std::fill (dryRingL.begin(), dryRingL.end(), 0.0);
+    std::fill (dryRingR.begin(), dryRingR.end(), 0.0);
+    dryWrite = 0;
+    setLatencySamples (dryDelay);
 }
 
 void MojoBoxAudioProcessor::reset()
 {
     for (auto& s : slots)
         s.reset();
+    for (size_t i = 1; i < oversamplers.size(); ++i)
+    {
+        oversamplers[i]->reset();
+        fracDelays[i].reset();
+    }
+    std::fill (dryRingL.begin(), dryRingL.end(), 0.0);
+    std::fill (dryRingR.begin(), dryRingR.end(), 0.0);
+    autoGain.reset();
 }
 
 void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -87,6 +155,7 @@ void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     // Parameter einmal pro Block lesen
     inGain.setTargetValue  (juce::Decibels::decibelsToGain ((double) pInGain->load()));
     outGain.setTargetValue (juce::Decibels::decibelsToGain ((double) pOutGain->load()));
+    mix.setTargetValue ((double) pMix->load() / 100.0);
     for (int s = 0; s < numSlots; ++s)
         slots[(size_t) s].setEnabled (pOn[(size_t) s]->load() > 0.5f);
 
@@ -95,6 +164,7 @@ void MojoBoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     woodenModule->setParameters ((int) std::lround (pWoodType->load()), (int) std::lround (pWoodSelect->load()), pWoodDepth->load());
     weaveModule->setParameters (pWeaveInput->load());
     tube2Module->setParameters (pTubeInput->load(), pTubeTube->load());
+    pendingOsIndex = juce::jlimit (0, 2, (int) std::lround (pOversampling->load()));
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getWritePointer (1);
@@ -108,28 +178,71 @@ void MojoBoxAudioProcessor::processChunk (float* outL, float* outR, int n)
 {
     double* L = bufL.data();
     double* R = bufR.data();
+    const int ringSize = (int) dryRingL.size();
 
-    // 1. Input-Gain
+    // 1. Eingang merken (Referenz fuer die Pegelanpassung), Input-Gain, Dry-Signal verzoegern
     for (int i = 0; i < n; ++i)
     {
+        rawL[(size_t) i] = (double) outL[i];
+        rawR[(size_t) i] = (double) outR[i];
         const double g = inGain.getNextValue();
-        L[i] = (double) outL[i] * g;
-        R[i] = (double) outR[i] * g;
+        L[i] = rawL[(size_t) i] * g;
+        R[i] = rawR[(size_t) i] * g;
+        dryRingL[(size_t) dryWrite] = L[i];
+        dryRingR[(size_t) dryWrite] = R[i];
+        dryWrite = (dryWrite + 1) % ringSize;
     }
 
-    // 2. Module: Transistor -> PearLiteEQ -> Wooden -> Weave -> Tube2
-    for (auto& s : slots)
-        s.process (L, R, n);
+    // 2. Module (mit Oversampling): Transistor -> PearLiteEQ -> Wooden -> Weave -> Tube2
+    if (osIndex == 0)
+    {
+        for (auto& s : slots)
+            s.process (L, R, n);
+    }
+    else
+    {
+        double* chans[2] = { L, R };
+        juce::dsp::AudioBlock<double> block (chans, 2, (size_t) n);
+        auto& os = *oversamplers[(size_t) osIndex];
+        auto up = os.processSamplesUp (block);
+        const int m = (int) up.getNumSamples();
+        for (auto& s : slots)
+            s.process (up.getChannelPointer (0), up.getChannelPointer (1), m);
+        os.processSamplesDown (block);
+        if (needsFrac[(size_t) osIndex])
+            fracDelays[(size_t) osIndex].process (L, R, n);
+    }
 
-    // 3. (Etappe 4: Mix, automatische Pegelanpassung)
+    // 3. Mix (Dry zeitlich ausgerichtet), 4. Pegelanpassung, 5. Output-Gain
+    const bool autoOn = pAutoGain->load() > 0.5f;
+    int readPos = (dryWrite - n - dryDelay) % ringSize;
+    if (readPos < 0) readPos += ringSize;
 
-    // 4. Output-Gain
     for (int i = 0; i < n; ++i)
     {
-        const double g = outGain.getNextValue();
-        outL[i] = (float) (L[i] * g);
-        outR[i] = (float) (R[i] * g);
+        const double dryL = dryRingL[(size_t) readPos];
+        const double dryR = dryRingR[(size_t) readPos];
+        readPos = (readPos + 1) % ringSize;
+
+        const double w = mix.getNextValue();
+        double yL = dryL + w * (L[i] - dryL);
+        double yR = dryR + w * (R[i] - dryR);
+
+        const double ag = autoGain.process (rawL[(size_t) i], rawR[(size_t) i], yL, yR, autoOn);
+        const double g = outGain.getNextValue() * ag;
+
+        // Umschalten des Oversamplings: kurz aus- und wieder einblenden
+        if (pendingOsIndex != osIndex)
+            osFade = juce::jmax (0.0, osFade - osFadeStep);
+        else
+            osFade = juce::jmin (1.0, osFade + osFadeStep);
+
+        outL[i] = (float) (yL * g * osFade);
+        outR[i] = (float) (yR * g * osFade);
     }
+
+    if (pendingOsIndex != osIndex && osFade <= 0.0)
+        applyOversampling (pendingOsIndex);   // ab dem naechsten Block mit neuem Faktor
 }
 
 void MojoBoxAudioProcessor::getStateInformation (juce::MemoryBlock& destData)

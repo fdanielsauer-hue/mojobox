@@ -165,7 +165,8 @@ static void testStateRoundTrip()
 
 // Verarbeitet 'seconds' Sekunden Sinus (Amplitude amp, Frequenz f) und liefert den Ausgang.
 static std::vector<float> renderSine (MojoBoxAudioProcessor& proc, double sr, int block, double seconds,
-                                      double f, float amp, const std::function<void (int blockIndex)>& perBlock = {})
+                                      double f, float amp, const std::function<void (int blockIndex)>& perBlock = {},
+                                      std::vector<float>* rightOut = nullptr)
 {
     proc.setPlayConfigDetails (2, 2, sr, block);
     proc.prepareToPlay (sr, block);
@@ -184,7 +185,10 @@ static std::vector<float> renderSine (MojoBoxAudioProcessor& proc, double sr, in
         }
         proc.processBlock (buf, midi);
         for (int i = 0; i < block; ++i)
+        {
             out.push_back (buf.getSample (0, i));
+            if (rightOut != nullptr) rightOut->push_back (buf.getSample (1, i));
+        }
     }
     return out;
 }
@@ -203,6 +207,7 @@ static void testGain()
         MojoBoxAudioProcessor p;
         for (auto* id : { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn })
             setParam (p, id, 0.0f); // alle Module aus -> reine Gain-Kette
+        setParam (p, ParamID::autoGain, 0.0f);
         setParam (p, ParamID::inputGain, 6.0f);
         setParam (p, ParamID::outputGain, 0.0f);
         auto out = renderSine (p, 48000.0, 512, 1.0, 1000.0, 0.25f);
@@ -214,6 +219,7 @@ static void testGain()
         MojoBoxAudioProcessor p;
         for (auto* id : { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn })
             setParam (p, id, 0.0f);
+        setParam (p, ParamID::autoGain, 0.0f);
         setParam (p, ParamID::inputGain, 12.0f);
         setParam (p, ParamID::outputGain, -12.0f);
         auto out = renderSine (p, 44100.0, 256, 1.0, 1000.0, 0.25f);
@@ -555,7 +561,7 @@ static void testTransistor()
             char label[64];
             std::snprintf (label, sizeof (label), "Drive %4.1f, %s", drive, amp < 0.2 ? "-18 dBFS" : " -6 dBFS");
             printHarmonics (label, hm);
-            if (drive == 0.0f)
+            if (drive < 0.001f)
                 CHECK (hm.h[2] - hm.h[1] < -100.0 && hm.h[3] - hm.h[1] < -100.0 && std::abs (hm.h[1]) < 0.01,
                        "Transistor bei Drive 0 nicht neutral");
             if (drive >= 3.0f && amp > 0.2)
@@ -577,10 +583,179 @@ static void testTransistor()
             t.prepare (44100.0, 44100);
             auto hm = analyseHarmonics ([&] (double* L, double* R, int n) { t.process (L, R, n); }, 44100.0, f, 0.0316);
             std::printf ("%7.2f", hm.h[1]);
-            if (drive == 0.0f)
+            if (drive < 0.001f)
                 CHECK (std::abs (hm.h[1]) < 0.15, "Transistor Drive 0 nicht neutral bei %.0f Hz: %.2f dB", f, hm.h[1]);
         }
         std::printf ("\n");
+    }
+}
+
+//==============================================================================
+static void allModulesOff (MojoBoxAudioProcessor& p)
+{
+    for (auto* id : { ParamID::transistorOn, ParamID::pearOn, ParamID::woodenOn, ParamID::weaveOn, ParamID::tubeOn })
+        setParam (p, id, 0.0f);
+}
+
+// Latenz korrekt gemeldet und Dry/Wet zeitlich deckungsgleich?
+static void testLatencyAndMix()
+{
+    for (int os = 0; os < 3; ++os)
+        for (double sr : { 44100.0, 96000.0 })
+        {
+            // Impuls bei Mix 50 %: muss als EIN Impuls genau bei der gemeldeten Latenz erscheinen
+            MojoBoxAudioProcessor p;
+            allModulesOff (p);
+            setParam (p, ParamID::autoGain, 0.0f);
+            setParam (p, ParamID::oversampling, (float) os);
+            setParam (p, ParamID::mix, 50.0f);
+            p.setPlayConfigDetails (2, 2, sr, 512);
+            p.prepareToPlay (sr, 512);
+            const int latency = p.getLatencySamples();
+
+            juce::AudioBuffer<float> buf (2, 512);
+            juce::MidiBuffer midi;
+            std::vector<float> out;
+            for (int b = 0; b < 8; ++b)
+            {
+                buf.clear();
+                if (b == 4) { buf.setSample (0, 0, 1.0f); buf.setSample (1, 0, 1.0f); }
+                p.processBlock (buf, midi);
+                for (int i = 0; i < 512; ++i) out.push_back (buf.getSample (0, i));
+            }
+            int peakPos = 0;
+            for (int i = 0; i < (int) out.size(); ++i)
+                if (std::abs (out[(size_t) i]) > std::abs (out[(size_t) peakPos])) peakPos = i;
+            const int expected = 4 * 512 + latency;
+            std::printf ("  Oversampling %dx @ %.0f Hz: gemeldete Latenz %d Samples, Impulsspitze bei +%d, Hoehe %.3f\n",
+                         1 << os, sr, latency, peakPos - 4 * 512, out[(size_t) peakPos]);
+            CHECK (peakPos == expected, "Latenz falsch: Spitze bei %d statt %d (OS %dx)", peakPos - 4 * 512, latency, 1 << os);
+
+            // Mix 0 % gegen 100 %: Unterschied nur durch die (linearphasigen) Oversampling-Filter
+            for (double f : { 100.0, 1000.0, 5000.0, 12000.0 })
+            {
+            auto render = [&] (float mixPercent)
+            {
+                MojoBoxAudioProcessor q;
+                allModulesOff (q);
+                setParam (q, ParamID::autoGain, 0.0f);
+                setParam (q, ParamID::oversampling, (float) os);
+                setParam (q, ParamID::mix, mixPercent);
+                return renderSine (q, sr, 512, 0.5, f, 0.5f);
+            };
+            auto a = render (0.0f), b = render (100.0f);
+            double diff = 0.0, ref = 0.0;
+            for (size_t i = a.size() / 2; i < a.size(); ++i) { diff += (a[i] - b[i]) * (a[i] - b[i]); ref += a[i] * a[i]; }
+            const double nullDb = 10.0 * std::log10 (diff / ref + 1.0e-30);
+            CHECK (nullDb < -50.0, "Dry/Wet nicht deckungsgleich (OS %dx, %.0f Hz): Differenz %.1f dB", 1 << os, f, nullDb);
+            if (f > 11000.0) std::printf ("    Dry-Wet-Differenz bei 12 kHz: %.1f dB\n", nullDb);
+            }
+        }
+}
+
+static double rmsDb (const std::vector<float>& v, size_t from)
+{
+    double s = 0.0;
+    for (size_t i = from; i < v.size(); ++i) s += (double) v[i] * v[i];
+    return 10.0 * std::log10 (s / (double) (v.size() - from) + 1.0e-30);
+}
+
+static void testAutoGain()
+{
+    // Weave Input 1.0 hebt leise Signale um ~20 dB an -> Pegelanpassung muss das ausgleichen
+    for (bool on : { false, true })
+    {
+        MojoBoxAudioProcessor p;
+        setParam (p, ParamID::weaveInput, 1.0f);
+        setParam (p, ParamID::autoGain, on ? 1.0f : 0.0f);
+        // Stereo messen: die Wooden-Raeume faerben einen Sinus links/rechts unterschiedlich
+        std::vector<float> outR;
+        auto out = renderSine (p, 48000.0, 256, 8.0, 440.0, 0.063f, {}, &outR);
+        const double inDb = 20.0 * std::log10 (0.063 / std::sqrt (2.0));
+        const double outDb = 10.0 * std::log10 (0.5 * (std::pow (10.0, rmsDb (out, out.size() - 48000) / 10.0)
+                                                      + std::pow (10.0, rmsDb (outR, outR.size() - 48000) / 10.0)));
+        const double diff = outDb - inDb;
+        std::printf ("  Auto-Pegel %s: Ausgang - Eingang nach 8 s = %+.2f dB (Regelung %+.2f dB)\n", on ? "Ein" : "Aus", diff, p.getAutoGainDb());
+        if (on)
+            CHECK (std::abs (diff) < 1.0, "Pegelanpassung gleicht nicht aus: %+.2f dB", diff);
+        else
+            CHECK (diff > 6.0, "Testaufbau: ohne Anpassung sollte es deutlich lauter sein");
+    }
+
+    // Nach dem Signal folgt Stille mit leisem Rauschen: Verstaerkung darf nicht hochlaufen
+    {
+        MojoBoxAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        juce::AudioBuffer<float> buf (2, 256);
+        juce::MidiBuffer midi;
+        std::mt19937 rng (5);
+        std::uniform_real_distribution<float> uni (-1.0f, 1.0f);
+        double gainAfterSignal = 0.0;
+        for (int b = 0; b < 48000 * 12 / 256; ++b)
+        {
+            const bool signal = b < 48000 * 4 / 256;
+            for (int i = 0; i < 256; ++i)
+            {
+                const float v = signal ? 0.3f * (float) std::sin (0.05 * (b * 256 + i)) : 1.0e-5f * uni (rng);  // -100 dBFS Rauschen
+                buf.setSample (0, i, v);
+                buf.setSample (1, i, v);
+            }
+            p.processBlock (buf, midi);
+            if (b == 48000 * 4 / 256 - 1) gainAfterSignal = p.getAutoGainDb();
+        }
+        std::printf ("  Auto-Pegel in Stille: %.2f dB nach Signal, %.2f dB nach 8 s Stille\n", gainAfterSignal, p.getAutoGainDb());
+        CHECK (std::abs (p.getAutoGainDb() - gainAfterSignal) < 0.5, "Pegelanpassung laeuft in der Stille weg");
+    }
+}
+
+// Aliasing: Transistor Drive 10, 15-kHz-Sinus bei 44.1 kHz. Die 3. Harmonische (45 kHz)
+// spiegelt sich ohne Oversampling auf 900 Hz.
+static void testAliasing()
+{
+    for (int os = 0; os < 3; ++os)
+    {
+        MojoBoxAudioProcessor p;
+        allModulesOff (p);
+        setParam (p, ParamID::transistorOn, 1.0f);
+        setParam (p, ParamID::trDrive, 10.0f);
+        setParam (p, ParamID::autoGain, 0.0f);
+        setParam (p, ParamID::oversampling, (float) os);
+        auto out = renderSine (p, 44100.0, 441, 1.0, 15000.0, 0.5f);
+        std::vector<double> d (out.begin(), out.end());
+        const double alias = goertzelDb (d, d.size() / 2, 900.0, 44100.0, 0.5);
+        std::printf ("  Aliasing (Spiegelfrequenz 900 Hz) bei %dx: %.1f dB\n", 1 << os, alias);
+        if (os == 2)
+            CHECK (alias < -60.0, "Oversampling 4x unterdrueckt Aliasing nicht ausreichend: %.1f dB", alias);
+    }
+}
+
+// Rechenlast: Anteil der Echtzeit, den ein Stereo-Kanal mit allen Modulen braucht (nur Info)
+static void reportCpuLoad()
+{
+    for (int os = 0; os < 3; ++os)
+    {
+        MojoBoxAudioProcessor p;
+        setParam (p, ParamID::oversampling, (float) os);
+        const double sr = 44100.0;
+        p.setPlayConfigDetails (2, 2, sr, 512);
+        p.prepareToPlay (sr, 512);
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        const int blocks = (int) (sr * 10.0 / 512);
+        const auto t0 = juce::Time::getHighResolutionTicks();
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const float v = 0.3f * (float) std::sin (0.03 * (b * 512 + i));
+                buf.setSample (0, i, v);
+                buf.setSample (1, i, v);
+            }
+            p.processBlock (buf, midi);
+        }
+        const double secs = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+        std::printf ("  Rechenlast %dx Oversampling (alle Module, 44.1 kHz): %.1f %% eines Kerns (dieser Rechner)\n", 1 << os, secs / 10.0 * 100.0);
     }
 }
 
@@ -611,6 +786,10 @@ int main()
     testTransistor();
     testWoodenSwitching();
     testWoodenBypass();
+    testLatencyAndMix();
+    testAutoGain();
+    testAliasing();
+    reportCpuLoad();
 
     const double rates[] = { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 };
     const int blocks[] = { 1, 17, 64, 512, 4096 };
