@@ -35,8 +35,8 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(MojoBox
-    COMPANY_NAME                "Homebrew Audio"
-    BUNDLE_ID                   "org.homebrew.mojobox"
+    COMPANY_NAME                "froeblAUDIO"
+    BUNDLE_ID                   "com.froeblaudio.mojobox"
     PLUGIN_MANUFACTURER_CODE    Hbrw
     PLUGIN_CODE                 MjBx
     PRODUCT_NAME                "Mojo Box"

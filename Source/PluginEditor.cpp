@@ -388,10 +388,11 @@ private:
 
     void drawLogo (Graphics& g)
     {
-        // Schriftzug "Mojo Box" leicht gebogen, oben in der Mitte
-        const auto font = lnf.scriptFont (54.0f);
+        // Schriftzug "mojobox by froebl" leicht gebogen, oben in der Mitte
         GlyphArrangement ga;
-        ga.addLineOfText (font, "Mojo Box", 0.0f, 0.0f);
+        ga.addLineOfText (lnf.scriptFont (54.0f), "mojobox", 0.0f, 0.0f);
+        const float bigRight = ga.getBoundingBox (0, -1, true).getRight();
+        ga.addLineOfText (lnf.scriptFont (30.0f), "by froebl", bigRight + 12.0f, 0.0f);
         const auto bb = ga.getBoundingBox (0, -1, true);
         const float halfW = bb.getWidth() * 0.5f;
         const float centreX = (cx0 + cx1) * 0.5f;

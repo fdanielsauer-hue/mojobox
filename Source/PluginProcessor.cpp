@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Presets.h"
 
 MojoBoxAudioProcessor::MojoBoxAudioProcessor()
     : AudioProcessor (BusesProperties()
@@ -278,6 +279,49 @@ void MojoBoxAudioProcessor::setStateInformation (const void* data, int sizeInByt
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (apvts.state.getType()))
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+int MojoBoxAudioProcessor::getNumPrograms()
+{
+    int n = 0;
+    getMojoPresets (n);
+    return n;
+}
+
+int MojoBoxAudioProcessor::getCurrentProgram()
+{
+    return juce::jlimit (0, getNumPrograms() - 1, (int) apvts.state.getProperty ("program", 0));
+}
+
+const juce::String MojoBoxAudioProcessor::getProgramName (int index)
+{
+    int n = 0;
+    const auto* presets = getMojoPresets (n);
+    return juce::isPositiveAndBelow (index, n) ? juce::String::fromUTF8 (presets[index].name) : juce::String();
+}
+
+// Laedt ein Werks-Preset (Message-Thread). Alle Klangparameter ausser Oversampling werden gesetzt.
+void MojoBoxAudioProcessor::setCurrentProgram (int index)
+{
+    int n = 0;
+    const auto* presets = getMojoPresets (n);
+    if (! juce::isPositiveAndBelow (index, n))
+        return;
+
+    for (auto* p : getParameters())
+    {
+        auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p);
+        if (rp == nullptr || rp->getParameterID() == ParamID::oversampling)
+            continue;
+        float norm = rp->getDefaultValue();
+        for (const auto& kv : presets[index].values)
+            if (rp->getParameterID() == kv.first)
+                norm = rp->convertTo0to1 (kv.second);
+        rp->beginChangeGesture();
+        rp->setValueNotifyingHost (norm);
+        rp->endChangeGesture();
+    }
+    apvts.state.setProperty ("program", index, nullptr);
 }
 
 juce::AudioProcessorEditor* MojoBoxAudioProcessor::createEditor()

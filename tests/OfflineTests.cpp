@@ -164,6 +164,9 @@ static void testStateRoundTrip()
                "Parameter %d nach Laden falsch (%.3f statt %.3f)", i, pb[i]->getValue(), pa[i]->getValue());
 }
 
+// Werks-Presets: Namen, Werte, Speichern/Laden, Oversampling bleibt unberuehrt, Klang plausibel
+static void testPresets();
+
 // Verarbeitet 'seconds' Sekunden Sinus (Amplitude amp, Frequenz f) und liefert den Ausgang.
 static std::vector<float> renderSine (MojoBoxAudioProcessor& proc, double sr, int block, double seconds,
                                       double f, float amp, const std::function<void (int blockIndex)>& perBlock = {},
@@ -772,6 +775,41 @@ static void testLayouts()
     CHECK (! p.checkBusesLayoutSupported (mono), "Mono sollte abgelehnt werden");
 }
 
+static void testPresets()
+{
+    MojoBoxAudioProcessor p;
+    std::printf ("Presets (%d):", p.getNumPrograms());
+    CHECK (p.getNumPrograms() == 6, "Anzahl Presets %d", p.getNumPrograms());
+    auto value = [&] (MojoBoxAudioProcessor& q, const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+    auto* os = p.apvts.getParameter (ParamID::oversampling);
+    os->setValueNotifyingHost (1.0f);   // 4x - darf durch Presets nicht veraendert werden
+
+    for (int i = 0; i < p.getNumPrograms(); ++i)
+    {
+        p.setCurrentProgram (i);
+        std::printf (" %s", p.getProgramName (i).toRawUTF8());
+        CHECK (p.getCurrentProgram() == i, "Preset %d nicht aktiv", i);
+        CHECK (os->getValue() > 0.99f, "Preset %d veraendert das Oversampling", i);
+
+        juce::MemoryBlock mb;
+        p.getStateInformation (mb);
+        MojoBoxAudioProcessor q;
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+        CHECK (q.getCurrentProgram() == i, "Preset-Nummer %d nach Laden falsch", i);
+        for (auto* id : { ParamID::trDrive, ParamID::eqBass, ParamID::woodSelect, ParamID::tubeTube, ParamID::mix, ParamID::inputGain })
+            CHECK (std::abs (value (p, id) - value (q, id)) < 1.0e-4f, "Preset %d: %s nach Laden verschieden", i, id);
+
+        // Klang: -12 dBFS Sinus, Auto-Pegel an -> Ausgang endlich und in vernuenftigem Bereich
+        auto out = renderSine (p, 48000.0, 512, 3.0, 220.0, 0.25f);
+        float peak = 0.0f; bool finite = true;
+        for (size_t k = out.size() / 2; k < out.size(); ++k) { peak = juce::jmax (peak, std::abs (out[k])); finite &= std::isfinite (out[k]); }
+        CHECK (finite && peak > 0.05f && peak < 1.0f, "Preset %d: Spitze %.3f", i, peak);
+    }
+    p.setCurrentProgram (0);
+    CHECK (std::abs (value (p, ParamID::trDrive) - 3.0f) < 1.0e-4f, "Standard setzt Drive nicht zurueck");
+    std::printf ("\n");
+}
+
 // Bildschirmfoto der Oberflaeche (fuer die Entwicklung): MojoBoxTests --snapshot datei.png [Skalierung]
 static int snapshot (const juce::String& file, float scale)
 {
@@ -835,6 +873,7 @@ int main (int argc, char** argv)
     std::printf ("Mojo Box Offline-Tests\n");
     testLayouts();
     testStateRoundTrip();
+    testPresets();
     testGain();
     testBypassClickFree();
     testAirwindowsPorts();
