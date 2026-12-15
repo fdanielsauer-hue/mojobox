@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "dsp/ModuleSlot.h"
 #include "dsp/Tube2Module.h"
+#include "dsp/TransistorModule.h"
 #include "dsp/PearLiteEQModule.h"
 #include "dsp/WeaveModule.h"
 #include "dsp/WoodenModule.h"
@@ -56,6 +57,7 @@ private:
     std::atomic<float>* pInGain  = nullptr;
     std::atomic<float>* pOutGain = nullptr;
     std::array<std::atomic<float>*, numSlots> pOn {};
+    std::atomic<float>* pTrDrive = nullptr;
     std::atomic<float>* pEqHigh = nullptr;
     std::atomic<float>* pEqBass = nullptr;
     std::atomic<float>* pWoodType = nullptr;
@@ -66,6 +68,7 @@ private:
     std::atomic<float>* pTubeTube  = nullptr;
 
     // Zeiger auf die Module (gehoeren den slots)
+    TransistorModule* transistorModule = nullptr;
     PearLiteEQModule* pearModule = nullptr;
     WoodenModule* woodenModule = nullptr;
     WeaveModule* weaveModule = nullptr;

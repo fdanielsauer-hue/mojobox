@@ -15,6 +15,8 @@ namespace ParamID
     inline constexpr const char* weaveOn      = "weaveOn";
     inline constexpr const char* tubeOn       = "tubeOn";
 
+    inline constexpr const char* trDrive = "trDrive";
+
     inline constexpr const char* eqHigh = "eqHigh";
     inline constexpr const char* eqBass = "eqBass";
 
@@ -54,6 +56,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createMojoParameterLa
     auto awAttr = AudioParameterFloatAttributes()
                       .withStringFromValueFunction ([] (float v, int) { return String (v, 2); });
 
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::trDrive, 1 }, "Transistor Drive",
+                                                       NormalisableRange<float> (0.0f, 10.0f, 0.01f), 3.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1); })));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::eqBass, 1 }, "PearLiteEQ Bass",
                                                        NormalisableRange<float> (0.0f, 1.0f), 0.5f, awAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamID::eqHigh, 1 }, "PearLiteEQ High",

@@ -542,6 +542,48 @@ static void testWoodenBypass()
     }
 }
 
+static void testTransistor()
+{
+    std::printf ("  Transistor (1 kHz; H1 = Pegelaenderung, H2..H5 relativ zum Grundton):\n");
+    for (float drive : { 0.0f, 1.0f, 3.0f, 5.0f, 7.5f, 10.0f })
+        for (double amp : { 0.126, 0.5 })   // -18 dBFS und -6 dBFS
+        {
+            TransistorModule t;
+            t.setParameters (drive);
+            t.prepare (44100.0, 44100);
+            auto hm = analyseHarmonics ([&] (double* L, double* R, int n) { t.process (L, R, n); }, 44100.0, 1000.0, amp);
+            char label[64];
+            std::snprintf (label, sizeof (label), "Drive %4.1f, %s", drive, amp < 0.2 ? "-18 dBFS" : " -6 dBFS");
+            printHarmonics (label, hm);
+            if (drive == 0.0f)
+                CHECK (hm.h[2] - hm.h[1] < -100.0 && hm.h[3] - hm.h[1] < -100.0 && std::abs (hm.h[1]) < 0.01,
+                       "Transistor bei Drive 0 nicht neutral");
+            if (drive >= 3.0f && amp > 0.2)
+                CHECK (hm.h[2] - hm.h[1] > -40.0, "Transistor: 2. Harmonische fehlt (Drive %.1f)", drive);
+        }
+
+    // Frequenzgang (Kleinsignal) bei verschiedenen Drive-Werten
+    std::printf ("  Transistor Frequenzgang (dB, -30 dBFS):\n            ");
+    const double freqs[] = { 20, 40, 80, 160, 1000, 5000, 10000, 15000, 20000 };
+    for (double f : freqs) std::printf ("%7.0f", f);
+    std::printf ("\n");
+    for (float drive : { 0.0f, 3.0f, 6.0f, 10.0f })
+    {
+        std::printf ("  Drive %4.1f", drive);
+        for (double f : freqs)
+        {
+            TransistorModule t;
+            t.setParameters (drive);
+            t.prepare (44100.0, 44100);
+            auto hm = analyseHarmonics ([&] (double* L, double* R, int n) { t.process (L, R, n); }, 44100.0, f, 0.0316);
+            std::printf ("%7.2f", hm.h[1]);
+            if (drive == 0.0f)
+                CHECK (std::abs (hm.h[1]) < 0.15, "Transistor Drive 0 nicht neutral bei %.0f Hz: %.2f dB", f, hm.h[1]);
+        }
+        std::printf ("\n");
+    }
+}
+
 static void testLayouts()
 {
     MojoBoxAudioProcessor p;
@@ -566,6 +608,7 @@ int main()
     testAirwindowsPorts();
     testPearLiteEQResponse();
     testWeaveCharacter();
+    testTransistor();
     testWoodenSwitching();
     testWoodenBypass();
 
